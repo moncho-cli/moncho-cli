@@ -70,7 +70,7 @@ model never has to guess what a well-formed tracking file looks like:
 ```
 # <title>
 
-status: <pending | in progress: <item> | done>
+status: <pending | in progress: <item> | done | failed>
 
 ## Items          (## Steps in the plan)
 
@@ -87,7 +87,10 @@ status: <pending | in progress: <item> | done>
 - Entries are `- [ ]` / `- [x]` **at column 0**: an indented or `*`-marked entry is a
   different document, not a nested one.
 - A **status** is one of the canonical forms (`pending`, `in progress`, `in progress:
-  <item>`, `done`), so "where am I" is machine-readable instead of prose.
+  <item>`, `done`, `failed`), so "where am I" is machine-readable instead of prose.
+  `failed` is not a synonym for `done`: it records an item — or a plan — the host
+  **abandoned** when the model-call pulse crossed its failure limit (`docs/agent/drift-gate`),
+  so a reader can never count given-up work as finished.
 - `## Notes` is the one place a human remark belongs, and it survives every rewrite.
 
 - An entry is **one line**, so a long one that a human (or the model) wrapped across

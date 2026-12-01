@@ -1,15 +1,17 @@
-import { MAX_PARALLEL_TOOL_CALLS } from '../config/constants.js';
+import { MAX_PARALLEL_TOOL_CALLS, MODEL_RESULT_MAX_CHARS } from '../config/constants.js';
 import { maskSecrets } from '../utils/secret-mask.js';
 import { detectCompactionRequest } from './compaction-request.js';
 import { guardToolCall, formatGuardRefusal } from './tool-guard.js';
 import { formatRefusalLine } from './refusal-line.js';
 import { logEvent } from '../utils/logger.js';
-import { captureIds, expireCaptures, capturesRequestedBy } from '../utils/capture-store.js';
+import { captureIds, expireCaptures, capturesRequestedBy, putCapture } from '../utils/capture-store.js';
+import { capModelResult } from '../utils/result-cap.js';
 import { clearItemCollapseRequest, runItemCollapse } from './item-collapse-runner.js';
 import {
   formatCallLines,
   formatCallSignature,
   formatToolResultChunk,
+  toolResultFailed,
 } from './tool-call-format.js';
 // The pure half of a batch — which calls it is made of, and what a call beyond the cap
 // is told — lives in app/batch-plan.js so this module stays the *running* half. Both are
@@ -116,22 +118,64 @@ export async function dispatchToolCalls(entries = [], toolFunctions = {}, { sign
 }
 
 /**
- * The result as the **model** receives it: secret-looking values masked.
+ * The result as the **model** receives it: secret-looking values masked, then bounded.
  *
- * Masking belongs here rather than in the tool wrapper, because this is the point where a
- * result stops being a tool's return value and becomes context — and because it is the one
- * place every result passes through, so a tool added later is covered without knowing the
- * filter exists (`utils/secret-mask.js`). The user's own screen keeps the real text: their
- * terminal is not the leak, the provider's context is.
+ * Both transforms belong here rather than in the tool wrapper, because this is the point
+ * where a result stops being a tool's return value and becomes context — and because it is
+ * the one place every result passes through, so a tool added later is covered without
+ * knowing either filter exists.
+ *
+ *  - **masking** (`utils/secret-mask.js`): a secret in a result must not reach the provider.
+ *    The user's own screen keeps the real text — their terminal is not the leak.
+ *  - **the bound** (`utils/result-cap.js`): a bulky result is capped and the whole body is
+ *    kept behind a `read_capture` handle, so one answer cannot fill the window. Masking runs
+ *    first, so what the handle serves is the masked text the model may read.
  *
  * The control channel is read from the **raw** result just above
  * (`detectCompactionRequest`), so a payload that *is* an instruction — not data — is left
  * untouched: a masked `COMPACTION_REQUESTED` would stop being a request.
+ *
+ * `label` names the tool, and only decorates the capture entry so `read_capture`'s header
+ * says where the bytes came from; it changes nothing about the result.
  */
-function modelFacingResult(result) {
+function modelFacingResult(result, { label = 'tool', maxChars = MODEL_RESULT_MAX_CHARS } = {}) {
   if (typeof result !== 'string') return result;
   if (detectCompactionRequest(result)) return result;
-  return maskSecrets(result);
+  const masked = maskSecrets(result);
+  return capModelResult(masked, {
+    maxChars,
+    capture: ({ text }) => putCapture({ command: `${label} (truncated tool result)`, text }),
+  }).text;
+}
+
+/**
+ * Attach the repeat-failure warning to the failed call's own result, without breaking the
+ * shape the rest of the harness reads (`app/repeat-failure.js`).
+ *
+ * A result that *is* a JSON object — the convention across `tools/`
+ * (`docs/agent/tool-call-contract`) — keeps its `status` field and gains a `repeat_failure`
+ * member, so `toolResultFailed()` still sees the failure and the body stays machine-readable;
+ * a control payload (`detectCompactionRequest`) is left untouched, because it is an
+ * instruction rather than a result. Anything else is a plain payload, and the all-caps line
+ * is prepended so it is the first thing the model reads.
+ */
+function withRepeatWarning(result, repeat) {
+  if (!repeat) return result;
+  if (typeof result === 'string' && !detectCompactionRequest(result) && result.trimStart().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(result);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return JSON.stringify(
+          { ...parsed, repeat_failure: { count: repeat.count, warning: repeat.warning } },
+          null,
+          2,
+        );
+      }
+    } catch {
+      // Not JSON after all: the plain prepend below is the honest shape for it.
+    }
+  }
+  return `${repeat.warning}\n${String(result ?? '')}`;
 }
 
 /**
@@ -170,6 +214,11 @@ export async function handleToolBatch({
   gate = null,
   content = null,
   logProse = null,
+  repeatGuard = null,
+  // The model-facing bound on one result (`utils/result-cap.js`). Injectable so a test drives
+  // it with a small ceiling instead of building a result above the shipped one, exactly like
+  // the batch cap above it; the shipped default is the constant.
+  resultCap = MODEL_RESULT_MAX_CHARS,
 } = {}) {
   const plan = planToolBatch(toolCalls, { max });
   const notifyChange = typeof notify === 'function' ? notify : () => {};
@@ -264,8 +313,20 @@ export async function handleToolBatch({
   let compactionRequested = false;
   const order = [];
 
+  // The repeat-failure guard (`app/repeat-failure.js`): the same call with the same
+  // arguments failing twice is the signal that the refusal was not read, so the second
+  // failure carries an all-caps instruction the model cannot skim past. A guard that is
+  // not wired (a bare call, the batch's own suite) leaves the results exactly as they were.
+  const guard = typeof repeatGuard?.observe === 'function' ? repeatGuard : null;
+
   for (const outcome of outcomes) {
     if (detectCompactionRequest(outcome.result)) compactionRequested = true;
+
+    // A tool reports its own failure two ways — throwing (the batch sets `isError`) or
+    // returning a JSON `status: "error"` (the convention across `tools/`) — so the guard is
+    // told what the *harness* already reads as a failed call (`toolResultFailed`).
+    const failed = outcome.isError || toolResultFailed(outcome.result);
+    const repeat = guard ? guard.observe({ name: outcome.name, args: outcome.args, isError: failed }) : null;
 
     // The intent is part of the tool result chunk, so it stays in the model's
     // context (task.md item 6) instead of only being printed to the terminal.
@@ -274,12 +335,15 @@ export async function handleToolBatch({
     adding({
       role: 'tool',
       tool_call_id: outcome.id,
-        content: batchChunk({
-          call: { ...outcome, storedIntent },
-          result: modelFacingResult(outcome.result),
-          isError: outcome.isError,
-          calls: plan.total,
-        }),
+      content: batchChunk({
+        call: { ...outcome, storedIntent },
+        result: withRepeatWarning(
+          modelFacingResult(outcome.result, { label: outcome.name, maxChars: resultCap }),
+          repeat,
+        ),
+        isError: outcome.isError,
+        calls: plan.total,
+      }),
     });
     // A refused call is news: one line to the reader, the structured refusal to the model.
     if (outcome.refused) log(formatRefusalLine({ name: outcome.name, ...outcome.refusal }));
@@ -301,7 +365,10 @@ export async function handleToolBatch({
       tool_call_id: call.id,
         content: batchChunk({
           call,
-          result: modelFacingResult(formatBatchRefusal({ name: call.name, requested: plan.total, max: plan.max })),
+          result: modelFacingResult(
+            formatBatchRefusal({ name: call.name, requested: plan.total, max: plan.max }),
+            { label: call.name, maxChars: resultCap },
+          ),
           isError: true,
           calls: plan.total,
         }),

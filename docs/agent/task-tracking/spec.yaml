@@ -62,7 +62,7 @@ tests:
       - seeding is a session affair, so it never creates the root pair
   - path: tests/tracking-format.test.js
     cases:
-      - the canonical status is one of three states, with the item in flight named
+      - the canonical status is one of four states, with the item in flight and the abandoned one named
       - renderTaskFile writes the whole document, from whatever parts it is given
       - renderPlanFile titles the plan with the item it is the plan for
       - validateTrackingFile reports each broken rule instead of throwing

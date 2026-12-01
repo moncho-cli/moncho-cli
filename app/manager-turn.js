@@ -43,6 +43,10 @@ export async function runToolBatch(host, toolCalls, signal, options = {}) {
       notify: () => host.notifyContextChange(),
       gate: options.gate ?? host.toolGate,
       content: options.content ?? null,
+      // The repeat-failure guard (docs/agent/repeat-failure): the manager owns one per
+      // stretch of work, so two identical failures in two different assistant messages
+      // still count as a repeat. Absent host or guard leaves the batch unchanged.
+      repeatGuard: host.repeatGuard ?? null,
       // The prose next to the calls is banded like the final reply, so both halves of
       // "what the agent wrote" read the same (docs/interface/prose-bands).
       logProse: (role, text) => announceProse(host, role, text),

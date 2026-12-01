@@ -1,0 +1,42 @@
+id: agent/repeat-failure
+domain: agent
+title: The all-caps warning when the same call with the same arguments fails twice
+status: active
+summary: >
+  When a tool call fails and the model sends the identical call again — same tool, same
+  arguments, the model's own "intent" excluded — the second failure carries an all-caps
+  instruction to stop and read the file's own bytes before editing them again. callKey()
+  is the whole notion of identity (name plus canonicalised arguments, keys sorted,
+  "intent" removed), so a single changed byte is a different call and does not count. A
+  failure is a streak: createRepeatFailureGuard().observe() deletes it on a success and
+  increments it on an error, answering the warning only from the second consecutive
+  failure (REPEAT_FAILURE_THRESHOLD, 2) onward. The warning is injected into the failed
+  call's own tool chunk by app/tool-batch.js: a JSON result keeps its fields and gains a
+  "repeat_failure" member (so toolResultFailed() still reads the failure), a compaction
+  request is left untouched because it is an instruction rather than a result, and
+  anything else is prepended with the warning. The guard is host state, one per
+  conversation (ConversationManager.repeatGuard, threaded through runToolBatch), because
+  two identical failures usually sit in two different assistant messages; it is never a
+  chunk and never sent to the provider.
+code:
+  - path: app/repeat-failure.js
+    symbols: [REPEAT_FAILURE_THRESHOLD, formatRepeatFailureWarning, argsWithoutIntent, callKey, createRepeatFailureGuard]
+  - path: app/tool-batch.js
+    symbols: [handleToolBatch, dispatchToolCalls, planToolBatch]
+  - path: app/conversation-manager.js
+    symbols: [ConversationManager]
+  - path: app/manager-turn.js
+    symbols: [runToolBatch, storeFinalResponse]
+tests:
+  - path: tests/repeat-failure.test.js
+    cases:
+      - "callKey names the tool and its arguments, and ignores the model intent"
+      - "two objects with the same members in a different key order are one identity"
+      - "a single changed byte makes it a different call, so it does not count"
+      - "the guard warns on the second consecutive identical failure, and every one after"
+      - "a success breaks the streak, so a fixed call does not warn on a later attempt"
+      - "a not-wired guard leaves the stored result exactly as it was"
+      - "the second identical failure in two different batches carries the all-caps warning"
+      - "a JSON failure keeps its status and gains repeat_failure, so it stays machine-readable"
+      - "a compaction request is never wrapped by the repeat warning"
+      - "the warning itself names the tool, the count and the read-before-edit fix"

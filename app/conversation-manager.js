@@ -3,7 +3,8 @@ import { CONTEXT_MAX_LENGTH } from '../config/constants.js';
 import { ContextWindow } from './context-window.js';
 import { registerContextWindow, registerTaskPulse } from '../utils/host.js';
 import { BRAND_VERSION } from './brand.js';
-import { createTaskPulse, formatPulseLimitNotice } from '../utils/task-pulse.js';
+import { createTaskPulse, formatPulseLimitNotice, formatPulseFailNotice, formatPulseWrapUpMessage } from '../utils/task-pulse.js';
+import { runDriftGate } from './drift-gate.js';
 import { createUsageMeter } from '../utils/usage-stats.js';
 import { createWorkingClock } from '../utils/working-time.js';
 import { createCompactionRunner, createSummaryCallModel } from './compaction-runner.js';
@@ -12,6 +13,7 @@ import { projectRulesMessage } from '../utils/project-rules.js';
 import { formatFailureNotice } from './notice-overlay.js';
 import { runTurn } from './turn-runner.js';
 import { runToolBatch, storeFinalResponse } from './manager-turn.js';
+import { createRepeatFailureGuard } from './repeat-failure.js';
 import {
   accountUsage,
   accountWorkTime,
@@ -98,6 +100,21 @@ export class ConversationManager {
     // tests deterministic, and it is the object `update_task` resets through the
     // host registry.
     this.pulse = options.pulse || createTaskPulse(options.pulseLimit ? { limit: options.pulseLimit } : {});
+    // The repeat-failure guard (`app/repeat-failure.js`): one per conversation, so the same
+    // call failing with the same arguments in two different assistant messages still counts
+    // as a repeat and the second failure carries the all-caps warning. Host state like the
+    // pulse: never a chunk, and it rides into the batch through `runToolBatch`.
+    this.repeatGuard = options.repeatGuard
+      || createRepeatFailureGuard(options.repeatFailure ? { threshold: options.repeatFailure } : {});
+    // The drift gate's report for the call just counted, or `null`. `beginModelCall` sets it
+    // when the failure limit is crossed and `app/turn-runner.js` reads it to end the turn, so
+    // the abandonment and the turn it interrupted cannot be told apart from the wrong one.
+    this.driftReport = null;
+    // The model-facing copy of the wrap-up warning, or `null`. `beginModelCall` sets it on the
+    // crossing and the turn loop reads it once (`takePulseWarning`) and appends it to the window.
+    // Host state, never a chunk of its own until the loop appends it: it is the one way the
+    // model is *told* it is over budget, since the per-call line stays paused for the cache.
+    this.pulseWarning = null;
     // The provider call, injectable (a stub drives tests/turn-runner.test.js) and
     // adapted to one signature: `(messages, tools, signal, options)`.
     this.callModel = this.timedCallModel(options.callModel || ((messages, tools, signal, callOptions) =>
@@ -238,10 +255,19 @@ export class ConversationManager {
   }
 
   /**
-   * One agent model call: count it for the pulse, and raise the single notice that
-   * says the hard limit has been passed. The call is *counted*, never refused — the
-   * only way the model can reset the pulse is by calling a tool, so refusing the
-   * call would deadlock the turn (`docs/context/call-pulse`).
+   * One agent model call: count it for the pulse, and act on whichever crossing the counter
+   * reports.
+   *
+   *  - the **wrap-up** limit (`PULSE_LIMIT`, 30) raises one notice telling the model it is
+   *    taking too long and to finish the item in flight;
+   *  - the higher **failure** limit (`PULSE_FAIL_LIMIT`, 45) hands the item to the drift gate
+   *    (`app/drift-gate.js`): the item is marked failed, a post-mortem is written and the
+   *    checklist moves on. The report is kept on `driftReport`, and `app/turn-runner.js` ends
+   *    the turn there instead of spending another call on an item the checklist no longer
+   *    holds — which is what makes the failure limit a consequence rather than a suggestion.
+   *
+   * The call is *counted*, never refused — the only way the model can reset the pulse is by
+   * calling a tool, so refusing the call would deadlock the turn (`docs/context/call-pulse`).
    *
    * The prelude also carries the conversation's own identity — its session id and the
    * resolved paths of the files it owns (`utils/session-context.js`) — so the model
@@ -258,8 +284,25 @@ export class ConversationManager {
    */
   beginModelCall() {
     const state = this.pulse.tick();
+    // Cleared on every call so a report from an earlier turn can never masquerade as this
+    // one's: the turn runner ends a turn by reading it.
+    this.driftReport = null;
+    // Cleared with it: a warning raised on an earlier call must not be delivered again here.
+    this.pulseWarning = null;
     if (state.crossed) {
+      // Two audiences, two deliveries. The notice is the user's overlay row (presentation only,
+      // never the transcript); the warning is the model's own copy, read by the turn loop below
+      // and appended as one `user` chunk — a limit the model is never told about is not one it
+      // can respect (`formatPulseWrapUpMessage`).
+      this.pulseWarning = formatPulseWrapUpMessage(state);
       this.notifyNotice('warn', formatPulseLimitNotice(state), { code: 'pulse-limit' });
+    }
+    if (state.failedCrossing) {
+      this.driftReport = runDriftGate({ count: state.count, failLimit: state.failLimit });
+      this.notifyNotice('warn', formatPulseFailNotice(state), { code: 'pulse-failed' });
+      // Abandoning an item *is* finishing the stretch of work the budget paid for, so the
+      // next item starts with a fresh budget — the same reason `item-completed` resets.
+      if (this.driftReport.abandoned) this.resetPulse('drift-abandoned');
     }
     return [sessionBlockMessage(), projectRulesMessage(), this.pulse.message()];
   }
@@ -298,6 +341,22 @@ export class ConversationManager {
     } catch {
       return '';
     }
+  }
+
+  /**
+   * The wrap-up warning the model still owes, or `null`.
+   *
+   * Set once when the wrap-up limit is crossed (`beginModelCall`), read once by the turn loop at
+   * the top of its per-call loop and appended there as one `user` chunk — the same boundary the
+   * queue injection uses, and the one place a chunk lands without splitting an assistant
+   * `tool_calls` message from its results. Reading **clears** it, so the model is warned at the
+   * crossing and never again on the calls after it. Without this, the crossing would only reach
+   * the user's overlay and the model would be billed for calls it never knew were over budget.
+   */
+  takePulseWarning() {
+    const warning = this.pulseWarning || null;
+    this.pulseWarning = null;
+    return warning;
   }
 
   /**

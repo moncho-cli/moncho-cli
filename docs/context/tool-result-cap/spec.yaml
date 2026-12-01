@@ -1,0 +1,44 @@
+id: context/tool-result-cap
+domain: context
+title: Bounding one tool result in the model's context, with the whole body kept behind a capture
+status: active
+summary: >
+  A tool result becomes a `tool` chunk that the provider is billed for on every following
+  call, so one enormous answer otherwise costs the session for the rest of the conversation
+  and can force a compaction that discards everything else. `capModelResult()`
+  (utils/result-cap.js) bounds the text as the **model** receives it: a result over
+  MODEL_RESULT_MAX_CHARS (default 100000 characters, env MODEL_RESULT_MAX_CHARS, whose
+  0/off/none/unlimited spellings remove the bound) comes back as a head preview plus a
+  `read_capture` handle the model can page, and the whole body is stored in the capture
+  store. The body shape is preserved where it matters — a JSON result comes back as JSON
+  carrying its verdict fields plus `truncated`, a `result_capture` handle and a `preview`,
+  so a result that was capped still parses and still reads as success or failure; anything
+  else comes back as a document with a dropped-count marker and the hint. The bound is
+  applied inside `modelFacingResult()` (app/tool-batch.js), the one seam every result
+  passes through, after secret masking so the capture holds masked text and skipping the
+  control channel, so a compaction request is never capped. The transform is model-facing
+  only: the tool's own return value — what the reader's echo shows — is left whole, and the
+  bound fails open (no capture store, a capture that throws, a handle that is not usable all
+  return the whole result), because a bound that would lose bytes is worse than no bound.
+code:
+  - path: utils/result-cap.js
+    symbols: [RESULT_PREVIEW_CHARS, RESULT_CAPTURE_FIELD, normalizeModelResultCap, formatResultCapHint, capModelResult]
+  - path: app/tool-batch.js
+    symbols: [modelFacingResult, dispatchToolCalls, handleToolBatch]
+  - path: config/constants.js
+    symbols: [MODEL_RESULT_MAX_CHARS, MODEL_RESULT_MAX_CHARS_DEFAULT]
+  - path: utils/capture-store.js
+    symbols: [putCapture, getCapture, captureStats]
+tests:
+  - path: tests/result-cap.test.js
+    cases:
+      - "normalizeModelResultCap keeps a positive integer and turns the off spellings off"
+      - "a result under the ceiling is returned byte-for-byte, and nothing is captured"
+      - "no ceiling returns the whole result, whatever its size"
+      - "a bulky result is capped and the whole body is kept behind a capture handle"
+      - "a capped document carries a preview, a dropped-count marker and the hint"
+      - "a capped JSON result keeps its verdict and gains the truncation fields"
+      - "with nowhere to hold the body the whole result is returned, never a truncated loss"
+      - "the batch bounds the stored chunk while the tool result value stays whole"
+      - "the capped body can be paged back whole with read_capture"
+      - "a compaction request is never capped, because it is an instruction rather than a result"

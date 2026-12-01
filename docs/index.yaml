@@ -37,6 +37,8 @@ specs:
   - agent/file-size-budget
   - agent/line-paging
   - agent/loop-guard
+  - agent/drift-gate
+  - agent/repeat-failure
   - agent/project-rules
   - agent/web-fetch
   - agent/web-search
@@ -47,6 +49,7 @@ specs:
   - context/usage-refresh
   - context/model-usage
   - context/call-pulse
+  - context/tool-result-cap
   - interface/interrupt-controls
   - interface/collapse-notice
   - interface/tui

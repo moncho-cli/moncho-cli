@@ -1,26 +1,35 @@
 id: context/call-pulse
 domain: context
-title: A model-call pulse on every agent request, with a hard limit and two resets
+title: A two-limit model-call pulse on every agent request, with three resets
 status: active
 summary: >
-  The host counts the agent model calls of the current stretch of work against a
-  configurable hard limit defaulting to 30. The line itself is paused: a message
-  generated per call defeats provider prompt caching, so formatPulseText() answers
-  the empty string and createTaskPulse().message() answers null, which is what keeps
-  an empty system message out of the request (ContextWindow.request() drops it with
-  its own filter(Boolean)). The counter keeps running, is never a window chunk, and
-  is never enforcing — the host only raises one transient notice the first time a
-  call goes past the cap. It resets to 0 when a task.md item is completed through
-  update_task, and when a compaction rewrote the window; the summariser call does
-  not tick it.
-  With the line paused every agent request is the agent prompt followed by the
-  conversation and nothing else, so a later call repeats the earlier one
-  byte-for-byte and only appends — the prefix a provider caches stays stable.
+  The host counts the agent model calls of the current stretch of work against two
+  configurable limits: the wrap-up limit (PULSE_LIMIT, 30) and the failure limit
+  (PULSE_FAIL_LIMIT, 45, always kept strictly above it). Crossing the wrap-up limit
+  warns the model it is taking too long and to finish the item in flight, and that
+  crossing is delivered twice on purpose: a transient notice for the user
+  (formatPulseLimitNotice, presentation only) and one appended `user` chunk for the
+  model (formatPulseWrapUpMessage, appended by the turn loop at the same boundary the
+  queue injection uses), because a notice never reaches the provider and the model has
+  to feel the budget. Crossing the failure limit is where the host takes over and the
+  drift gate abandons the item (app/drift-gate.js). The line itself is paused: a message
+  generated per call defeats provider prompt caching, so formatPulseText() answers the
+  empty string and createTaskPulse().message() answers null, which is what keeps an
+  empty system message out of the request (ContextWindow.request() drops it with its own
+  filter(Boolean)). The counter keeps running, is never a window chunk, and is never
+  enforcing. It resets to 0 when a task.md item is completed through update_task, when a
+  compaction rewrote the window, and when the drift gate abandons an item; the summariser
+  call does not tick it. With the line paused every agent request is the agent prompt
+  followed by the conversation and nothing else, so a later call repeats the earlier one
+  byte-for-byte and only appends — the prefix a provider caches stays stable. The appended
+  wrap-up warning only grows that prefix, so the cache still hits.
 code:
   - path: utils/task-pulse.js
-    symbols: [PULSE_MARKER, PULSE_RESET_REASONS, normalizePulseLimit, formatPulseText, formatPulseLimitNotice, createTaskPulse]
+    symbols: [PULSE_MARKER, PULSE_RESET_REASONS, normalizePulseLimit, normalizePulseFailLimit, formatPulseText, formatPulseLimitNotice, formatPulseWrapUpMessage, formatPulseFailNotice, createTaskPulse]
   - path: app/conversation-manager.js
     symbols: [ConversationManager]
+  - path: app/turn-runner.js
+    symbols: [runTurn, injectQueuedMessage, injectPulseWarning]
   - path: app/context-window.js
     symbols: [ContextWindow]
   - path: app/compaction-runner.js
@@ -30,7 +39,7 @@ code:
   - path: tools/update_task.js
     symbols: [parseTaskItems, markItemDone, renderPlan]
   - path: config/constants.js
-    symbols: [PULSE_LIMIT, PULSE_LIMIT_DEFAULT]
+    symbols: [PULSE_LIMIT, PULSE_LIMIT_DEFAULT, PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT]
   - path: api/ollama.js
     symbols: [callOllama, normalizeUsage]
 tests:
@@ -40,6 +49,11 @@ tests:
       - "formatPulseText is disabled so a request carries no extra line"
       - "formatPulseText stays disabled past the hard limit as well"
       - "formatPulseLimitNotice says what happened and what to do about it"
+      - "formatPulseWrapUpMessage tells the model itself it is over budget"
+      - "normalizePulseFailLimit keeps the failure limit strictly above the wrap-up limit"
+      - "createTaskPulse reports the two crossings independently, each once"
+      - "a configuration cannot put the failure limit at or below the wrap-up limit"
+      - "formatPulseFailNotice says the item is being abandoned"
       - "createTaskPulse counts calls, reports the first crossing once, and resets with a reason"
       - "the pulse message is null while the line is disabled, so no empty system message is sent"
       - "the shipped prompt carries the pulse behaviour, not the pulse machinery"
@@ -48,6 +62,7 @@ tests:
       - "no agent request carries a pulse line or an empty system message while it is disabled"
       - "the summariser call is not an agent call and does not carry or tick the pulse"
       - "the pulse counts calls and warns once past the hard limit without refusing them"
+      - "the wrap-up warning reaches the model as an appended chunk, and only ever appends"
       - "the request prefix never changes between agent calls, so the prompt cache can be hit"
       - "completing a task.md item resets the live pulse through the host registry"
       - "resetTaskPulse reaches the live pulse and refuses an empty registry"

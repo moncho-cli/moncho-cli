@@ -23,6 +23,9 @@
  *   - `takeInjectedPrompt()` — the prompt a message queued *during this turn* is worth,
  *                              read at the top of the loop so the injection can never
  *                              split a tool batch (task-backlog item 48)
+ *   - `takePulseWarning()`   — the host's wrap-up warning when the pulse just crossed its
+ *                              first limit, read once and appended as one `user` chunk so
+ *                              the model is actually told it is over budget
  *   - `callModel(messages, tools, signal, options)` — the provider call itself, so a
  *                              turn can be driven by a stub instead of the network
  *   - `resetPulse(reason)`   — the pulse starts again after a compaction
@@ -83,6 +86,39 @@ function injectQueuedMessage(session, echo) {
   session.contextWindow.add({ role: 'user', content: text });
   echo('user', text);
   session.notifyChunksChanged?.('injected');
+  session.notifyContextChange();
+  return true;
+}
+
+/**
+ * Append the host's wrap-up warning to the window, when the pulse has just crossed it.
+ *
+ * The model has to *feel* the budget: the notice the host raises at the crossing goes to the
+ * user's overlay and is presentation only, so without this the model would keep spending calls
+ * it was never told were over budget. The warning is delivered as one `user` chunk appended at
+ * the same loop boundary the queue injection uses — the one place a chunk lands without
+ * splitting a tool batch, and one where it only ever *grows* the request prefix, so the
+ * provider cache still hits (`docs/context/call-pulse`). It is read once (the pending warning is
+ * cleared on the way out), so it rides the crossing call and every later call keeps it as part
+ * of their shared prefix.
+ *
+ * Defensive like the injection: no `takePulseWarning` on the session (a stub), nothing pending,
+ * or a throwing method all leave the call exactly as it was.
+ *
+ * @returns {boolean} true when a warning really landed in the window
+ */
+function injectPulseWarning(session, echo) {
+  if (typeof session.takePulseWarning !== 'function') return false;
+  let text = '';
+  try {
+    text = session.takePulseWarning();
+  } catch {
+    return false;
+  }
+  if (!String(text ?? '').trim()) return false;
+  session.contextWindow.add({ role: 'user', content: text });
+  echo('user', text);
+  session.notifyChunksChanged?.('pulse-warning');
   session.notifyContextChange();
   return true;
 }
@@ -160,6 +196,19 @@ export async function runTurn(session, userInput) {
     try {
       // Count the call about to be sent, and take the line it carries.
       const prelude = session.beginModelCall();
+      // The drift gate fired: the item this call would have spent itself on has been
+      // abandoned (`app/drift-gate.js`), so there is nothing left to ask the model for. The
+      // turn ends here, without sending the counted call, and the work lock hands the next
+      // item to the following turn. This is the consequence the failure limit exists to be:
+      // a limit the model never feels is a suggestion, not a limit.
+      if (session.driftReport?.abandoned) {
+        session.log(`[Work] Item abandoned: ${session.driftReport.item}. Continuing with the next item.`);
+        return { ended: 'abandoned' };
+      }
+      // The wrap-up warning, if the pulse just crossed its first limit: appended *before* the
+      // request is built, so the call that crossed carries it and every later call keeps it as
+      // prefix (a prelude line would instead break the cache — `formatPulseWrapUpMessage`).
+      injectPulseWarning(session, echo);
       // What the request is about to cost, measured before it is sent: used only
       // when the provider answers without counters of its own.
       const promptTokens = contextWindow.estimatedTokensWith(prelude);

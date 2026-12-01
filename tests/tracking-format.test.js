@@ -22,10 +22,10 @@ import { definition as writeFileDefinition } from '../tools/write_file.js';
  * keeps working.
  */
 
-test('the canonical status is one of three states, with the item in flight named', () => {
-  assert.deepEqual([...STATUS_STATES], ['pending', 'in progress', 'done']);
+test('the canonical status is one of four states, with the item in flight and the abandoned one named', () => {
+  assert.deepEqual([...STATUS_STATES], ['pending', 'in progress', 'done', 'failed']);
 
-  for (const good of ['pending', 'done', 'in progress', 'in progress: item two', 'Done']) {
+  for (const good of ['pending', 'done', 'in progress', 'in progress: item two', 'Done', 'failed', 'FAILED']) {
     assert.equal(isCanonicalStatus(good), true, good);
   }
   for (const bad of ['', '   ', 'wip', 'started', null, undefined]) {
@@ -35,6 +35,7 @@ test('the canonical status is one of three states, with the item in flight named
   // A status is normalised into a canonical form, never left in a dialect.
   assert.equal(normalizeStatus(''), 'pending');
   assert.equal(normalizeStatus('DONE — every step verified'), 'done');
+  assert.equal(normalizeStatus('FAILED — the drift gate abandoned the item'), 'failed');
   assert.equal(normalizeStatus('in progress: item one'), 'in progress: item one');
   assert.equal(normalizeStatus('in  progress:item one'), 'in progress: item one');
   assert.equal(normalizeStatus('in progress'), 'in progress');
@@ -255,7 +256,7 @@ test('the template the model is shown is the shape the renderer really writes', 
   const task = trackingTemplate('task');
   const plan = trackingTemplate('plan');
 
-  assert.ok(task.startsWith(`${TASK_TITLE}\n\nstatus: <pending | in progress: <item> | done>\n\n${ITEMS_HEADING}\n`));
+  assert.ok(task.startsWith(`${TASK_TITLE}\n\nstatus: <pending | in progress: <item> | done | failed>\n\n${ITEMS_HEADING}\n`));
   assert.ok(task.includes('- [ ] <one item>\n- [x] <a finished item>'));
   assert.ok(task.includes(`\n${NOTES_HEADING}\n\n- <an optional human note>`));
 
@@ -268,7 +269,7 @@ test('the template the model is shown is the shape the renderer really writes', 
   // A file filled in from the template is canonical, so following the template is
   // enough to satisfy the contract the validator enforces.
   const filled = task
-    .replace('status: <pending | in progress: <item> | done>', 'status: in progress: item two')
+    .replace('status: <pending | in progress: <item> | done | failed>', 'status: in progress: item two')
     .replace('- [ ] <one item>', '- [ ] item one')
     .replace('- [x] <a finished item>', '- [x] item two')
     .replace('- <an optional human note>', '- a real note');

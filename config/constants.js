@@ -1,4 +1,5 @@
 import { resolveCommandPalette } from '../utils/command-palette.js';
+import { normalizeModelResultCap } from '../utils/result-cap.js';
 
 export const ALLOWED_COMMANDS = [
   'ls',
@@ -232,6 +233,24 @@ export const PULSE_LIMIT_DEFAULT = 30;
  * anything that is not a positive integer falls back to the default.
  */
 export const PULSE_LIMIT = toPositiveInt(process.env.PULSE_LIMIT, PULSE_LIMIT_DEFAULT);
+/**
+ * The second, higher hard limit of the model-call pulse, unless configured.
+ *
+ * The two limits are the two halves of the drift gate (`docs/context/call-pulse`), and
+ * they escalate rather than repeat: at `PULSE_LIMIT` the model is *told* it is taking too
+ * long and asked to wrap the item up, and at this one the host stops asking — it abandons
+ * the item in flight, records a post-mortem and moves the checklist on. 45 is chosen so
+ * the two crossings are far enough apart for the wrap-up to work and close enough that a
+ * model stuck in a loop cannot spend a whole window.
+ */
+export const PULSE_FAIL_LIMIT_DEFAULT = 45;
+/**
+ * How many agent model calls one stretch of work may cost before the pulse stops asking
+ * and the host takes over. Configurable through `PULSE_FAIL_LIMIT`; a value that is not a
+ * positive integer, or that is not **above** `PULSE_LIMIT`, is normalised so the two
+ * crossings can never coincide (`utils/task-pulse.js#normalizePulseFailLimit`).
+ */
+export const PULSE_FAIL_LIMIT = toPositiveInt(process.env.PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT);
 
 // ---------------------------------------------------------------------------
 // The host fence's maintainer switch
@@ -519,6 +538,35 @@ export const READ_MAX_LINES_DEFAULT = 2000;
  * `truncated=true` and reports `lines=<returned>/<total>` so the model can page.
  */
 export const READ_MAX_LINES = toTokenCap(process.env.READ_MAX_LINES, READ_MAX_LINES_DEFAULT);
+
+// ---------------------------------------------------------------------------
+// The model-facing bound on one tool result (utils/result-cap.js)
+// ---------------------------------------------------------------------------
+/**
+ * The ceiling on one tool result as the **model** receives it, in characters.
+ *
+ * A tool result becomes a `tool` chunk, and that chunk is re-sent on every following call
+ * of the session — so a single enormous result is not paid for once, it is paid for for the
+ * rest of the conversation, and it can force a compaction that discards everything else.
+ * `run_bash` and `blob` bound their own output; a result any other tool produces has no
+ * bound at all, so the batch bounds the model-facing text and keeps the whole body in the
+ * capture store, where `read_capture` pages it (`utils/result-cap.js`). The user's own
+ * screen keeps the whole result: the cap is model-facing only.
+ *
+ * 100000 characters is roughly 25k tokens — under a quarter of the smallest sensible
+ * window, above every ordinary result, and small enough that one runaway answer is a
+ * preview rather than the window.
+ */
+export const MODEL_RESULT_MAX_CHARS_DEFAULT = 100000;
+/**
+ * How many characters one tool result may carry into the model's context before the rest is
+ * kept behind a `read_capture` handle. Configurable through `MODEL_RESULT_MAX_CHARS`, whose
+ * `0` / `off` / `none` / `unlimited` spellings remove the bound (`normalizeModelResultCap`).
+ */
+export const MODEL_RESULT_MAX_CHARS = normalizeModelResultCap(
+  process.env.MODEL_RESULT_MAX_CHARS,
+  MODEL_RESULT_MAX_CHARS_DEFAULT,
+);
 
 /**
  * Hard ceilings on what one `blob` call may return, whatever the model asks for.

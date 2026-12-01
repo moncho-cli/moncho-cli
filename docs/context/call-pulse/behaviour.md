@@ -55,13 +55,56 @@ hard limit is reported, the crossing is announced once, and both resets work. Tu
 the line back on is a deliberate change to `formatPulseText()` plus the two cases in
 `tests/call-pulse.test.js` that pin the pause.
 
-## The hard limit
+## The two limits: wrap up, then fail
 
-`PULSE_LIMIT` (`config/constants.js`) is the hard limit, **30** by default and
+`PULSE_LIMIT` (`config/constants.js`) is the **wrap-up limit**, 30 by default and
 configurable through the environment; `normalizePulseLimit()` falls back to 30 for
 anything that is not a positive integer, so a broken variable can neither disable nor
 invert the pulse. A limit is a limit on *actions* — the budget exists so a window is
 not spent on probes, retries and small steps.
+
+`PULSE_FAIL_LIMIT` is the second, **higher** limit — 45 by default. The two are the two
+halves of one escalation, and they are deliberately not the same threshold:
+
+| Crossing | Who acts | What happens |
+| -------- | -------- | ------------ |
+| `PULSE_LIMIT` | the model | one notice says it is taking too long and to finish the item in flight (`formatPulseLimitNotice`) |
+| `PULSE_FAIL_LIMIT` | the host | the item is abandoned: a post-mortem is recorded and the loop moves to the next item (`app/drift-gate.js`) |
+The wrap-up crossing is a **warning**, and it stays one: the model is told to finish and
+the call is never refused. The failure crossing is where the host stops asking. The gap
+between the two is what makes the first crossing mean something — an item is only
+taken away after the model was told, at 30, to wrap it up.
+
+`normalizePulseFailLimit()` keeps the failure limit **strictly above** the wrap-up limit:
+a value that is not a positive integer falls back to 45, and a value at or below
+`PULSE_LIMIT` is lifted one call above it. A configuration cannot therefore collapse the
+two crossings into one, which would run the drift gate on the very call that first warns
+the model.
+
+## How the wrap-up warning actually reaches the model
+
+The wrap-up crossing has **two audiences**, and they are served by two deliveries because
+one message cannot do both jobs:
+
+- **the user** gets a transient notice (`formatPulseLimitNotice` →
+  `ConversationManager.notifyNotice`), which is presentation only and never enters the
+  transcript or the provider request (`app/notice-overlay.js`);
+- **the model** gets its own copy as a `user` chunk — `formatPulseWrapUpMessage` — appended
+  by the turn loop at the top of its per-call loop
+  (`app/turn-runner.js#injectPulseWarning` → `ConversationManager.takePulseWarning`), the same
+  boundary the queue injection uses and the one place a chunk lands without splitting a tool
+  batch (task-backlog item 48).
+
+The model's copy is a chunk rather than a line in the per-call prelude *because of the pause*
+above: a prelude line is rebuilt on every call, so it would change the request bytes on the
+crossing call and — once it stopped riding later calls — break the prefix they all share.
+A chunk only ever **grows** the prefix, so call N+1 still repeats call N byte-for-byte and the
+provider cache keeps hitting. The pending warning is read **once** (reading clears it), so the
+model is warned at the crossing and not on every call after it; the per-call line stays disabled.
+
+Without this, the warning would live only in the user's overlay and the model would keep
+spending calls it was never told were over budget — a limit it cannot read is one it cannot
+respect, which is the whole reason the wrap-up limit exists ahead of the failure one.
 
 ## Why the counter is host state, not a window chunk
 
@@ -80,12 +123,17 @@ Three reasons, and they are the reason the design is what it is:
 
 ## Why the limit is instructive, not enforcing
 
-The host never refuses a call for being past the limit: the model is only able to
+The host never refuses a call for being past either limit: the model is only able to
 reset the pulse *by calling a tool* (`update_task`), so refusing the call would
-deadlock the turn. Instead the host raises **one** transient notice the first time a
-call goes beyond the cap (`formatPulseLimitNotice`, shown through
-`app/notice-overlay.js`), because the crossing is news and repeating it on every
-later call would drown the overlay.
+deadlock the turn. Instead the host raises **one** transient notice at each crossing —
+the first time a call goes beyond the wrap-up limit (`formatPulseLimitNotice`) and the
+first time it goes beyond the failure limit (`formatPulseFailNotice`) — because the
+crossing is news and repeating it on every later call would drown the overlay
+(`app/notice-overlay.js`).
+
+Past the failure limit the wording is no longer an instruction at all: the host has
+taken the item over (`app/drift-gate.js`, `docs/agent/drift-gate`), so the notice only
+explains what it did.
 
 ## The two resets
 
@@ -96,6 +144,7 @@ situations:
 | ------------ | ----- |
 | `item-completed` | `tools/update_task.js` with `action: "complete"` — an item was marked done and verified, so the next stretch of work starts with a fresh budget. The reset reaches the live counter through the host registry (`utils/host.js#resetTaskPulse`), and the tool result reports `pulseReset: true`. |
 | `compaction` | A compaction rewrote the window (`app/conversation-manager.js#ConversationManager.maybeCompact`), which is the second moment the backlog names. |
+| `drift-abandoned` | The failure limit was crossed and the drift gate abandoned the item in flight (`app/drift-gate.js`). Abandoning an item *is* finishing the stretch of work it paid for, so the next item starts with a fresh budget — the same reason `item-completed` resets. |
 
 Other actions are deliberately **not** resets: `action: "status"` is a metadata edit
 and `action: "step"` ticks a step of the item still in flight — the item is not
@@ -110,24 +159,25 @@ that happened to be made.
 
 ## Wording
 
-`formatPulseText()` is the one function that decides what the line says — the marker
-`[pulse]`, the count against the limit, how many calls are left (or that the limit is
-reached), and what clears the counter — and today it says nothing. The disabled
-wording is kept in the module as the behaviour to restore, and `PULSE_MARKER` stays
-exported so the re-enable is a one-function change. `formatPulseLimitNotice()` is
-unchanged and still announces the crossing.
+`formatPulseText()` is the one function that decides what the *paused line* says — the
+marker `[pulse]`, the count against the limit, how many calls are left (or that the limit
+is reached), and what clears the counter — and today it says nothing. The disabled wording
+is kept in the module as the behaviour to restore, and `PULSE_MARKER` stays exported so the
+re-enable is a one-function change. The two things a crossing actually says are separate
+formatters: `formatPulseLimitNotice()` for the user's overlay, and
+`formatPulseWrapUpMessage()` for the model's own `[host]` chunk (see the section above).
 
 `config/prompt.md` follows the pause, and one step further: its pulse section no longer
 names the limit variable, the counter or the disabled line either — text about machinery
 the agent cannot see or operate is context spent for nothing. It asks for the property the
 limit was there to protect — do not loop over insignificant research, lock in `task.md` and
-`implementation_plan.md` early, never re-read what is already held — and to treat the one
-crossing notice as the signal to stop exploring and finish the item in flight.
+`implementation_plan.md` early, never re-read what is already held — and to treat the `[host]`
+message as the signal to stop exploring and finish the item in flight.
 
 Its advice names `update_task` as the reset, not `compact_context`: compaction is a host decision the agent does not operate (`docs/context/compaction`), so the prompt no longer mentions it. The counter itself still resets on a compaction.
 
 <!--
-implementation: utils/task-pulse.js, app/conversation-manager.js,
+implementation: utils/task-pulse.js, app/conversation-manager.js, app/turn-runner.js,
 app/context-window.js, app/compaction-runner.js, utils/host.js, tools/update_task.js,
 config/constants.js, config/prompt.md
 -->

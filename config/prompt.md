@@ -200,7 +200,7 @@ so whatever shape a draft arrives in, the stored document is this one:
 ```markdown
 # Task list
 
-status: <pending | in progress: <item> | done>
+status: <pending | in progress: <item> | done | failed>
 
 ## Items
 
@@ -218,7 +218,7 @@ plan is for:
 ```markdown
 # <the item this plan is for>
 
-status: <pending | in progress: <item> | done>
+status: <pending | in progress: <item> | done | failed>
 
 ## Steps
 
@@ -251,9 +251,13 @@ not wandering, and refreshed by finishing an item. Everything below follows from
   plan early (§10) rather than reading the whole tree first.
 - **A read you hold is a read you keep.** Re-running it costs a call and answers the
   same question, so the budget goes on the part of the tree you have not seen.
-- **The notice means the budget is spent**, so the answer to it is the item in flight:
-  `update_task` with `action: "complete"` the moment it is verified, which starts the
-  next stretch fresh and finishes what the plan promised.
+  - **A `[host]` message in the conversation means the budget is spent**, so the answer to
+    it is the item in flight: `update_task` with `action: "complete"` the moment it is
+    verified, which starts the next stretch fresh and finishes what the plan promised.
+  - **Ignore that message and the item is taken from you.** Past a higher limit the host
+    stops asking: it marks the item **failed**, writes a post-mortem and moves the checklist
+    on to the next item without you. So treat the `[host]` message as the deadline — finish
+    and mark the item done, or say plainly what is blocking it.
 
 ### 10. STRICT: Planning rules
 - When investigating to create the `task.md` contents and the `implementation_plan.md`, prefer shorter planning rounds to lock in sooner rather than later.

@@ -174,8 +174,45 @@ test('the pulse counts calls and warns once past the hard limit without refusing
   const warnings = notices.filter((notice) => notice.code === 'pulse-limit');
   assert.equal(warnings.length, 1, 'the crossing is announced exactly once per stretch');
   assert.equal(warnings[0].kind, 'warn');
-  assert.match(warnings[0].text, /passed its hard limit/);
+  assert.match(warnings[0].text, /passed its wrap-up limit/);
   assert.equal(manager.chunks.at(-1).content, 'all done', 'the turn still completed');
+});
+
+test('the wrap-up warning reaches the model as an appended chunk, and only ever appends', async () => {
+  requests.length = 0;
+  toolAnswers = 3;
+  const notices = [];
+
+  const manager = createManager({
+    pulseLimit: 1,
+    onNotice: (kind, text, options) => notices.push({ kind, text, ...options }),
+  });
+  await manager.processInput('read the fixture over and over');
+
+  // The model is *told*, not just the user's overlay: the warning is a chunk in the window,
+  // not a notice, because a notice is presentation only and never reaches the provider.
+  assert.ok(
+    manager.chunks.some((chunk) => (chunk.content || '').startsWith('[host]')),
+    'the wrap-up warning is a real window chunk',
+  );
+
+  const agent = requests.filter(isAgentCall);
+  const carried = agent.map((request) => (
+    request.messages.some((message) => (message.content || '').startsWith('[host]'))
+  ));
+  assert.equal(carried[0], false, 'the first call is under budget, so it carries nothing');
+  assert.equal(carried[1], true, 'the crossing call carries the warning');
+  assert.ok(carried.slice(1).every(Boolean), 'and every later call keeps it as part of the prefix');
+
+  // The warning rides the crossing call and *only grows* the request, so the provider cache
+  // still hits: each call repeats the previous one byte-for-byte as its prefix.
+  for (let i = 1; i < agent.length; i += 1) {
+    assert.deepEqual(
+      agent[i].messages.slice(0, agent[i - 1].messages.length),
+      agent[i - 1].messages,
+      `call ${i + 1} must repeat call ${i} byte-for-byte as its prefix`,
+    );
+  }
 });
 
 test('the request prefix never changes between agent calls, so the prompt cache can be hit', async () => {

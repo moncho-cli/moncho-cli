@@ -5,13 +5,18 @@ import fs from 'node:fs';
 import {
   PULSE_LIMIT,
   PULSE_LIMIT_DEFAULT,
+  PULSE_FAIL_LIMIT,
+  PULSE_FAIL_LIMIT_DEFAULT,
 } from '../config/constants.js';
 import {
   PULSE_MARKER,
   PULSE_RESET_REASONS,
   createTaskPulse,
+  formatPulseFailNotice,
   formatPulseLimitNotice,
   formatPulseText,
+  formatPulseWrapUpMessage,
+  normalizePulseFailLimit,
   normalizePulseLimit,
 } from '../utils/task-pulse.js';
 
@@ -62,8 +67,86 @@ test('formatPulseText stays disabled past the hard limit as well', () => {
 
 test('formatPulseLimitNotice says what happened and what to do about it', () => {
   const notice = formatPulseLimitNotice({ count: 31, limit: 30 });
-  assert.match(notice, /passed its hard limit: call 31 of 30/);
-  assert.match(notice, /Complete a task\.md item to reset it/);
+  assert.match(notice, /passed its wrap-up limit: call 31 of 30/);
+  assert.match(notice, /taking too long/);
+  assert.match(notice, /complete the current task\.md item/i);
+});
+
+test('formatPulseWrapUpMessage tells the model itself it is over budget', () => {
+  // The notice above is the overlay's line; this one is the model's copy, delivered as an
+  // appended chunk by the turn loop (`app/turn-runner.js#injectPulseWarning`). It must read
+  // as the host speaking rather than the user, name the action that refills the budget, and
+  // name the consequence so the warning is a deadline rather than a fact.
+  const message = formatPulseWrapUpMessage({ count: 31, limit: 30 });
+  assert.match(message, /^\[host\]/, 'it is marked as the host, not the user');
+  assert.match(message, /wrap-up limit was passed at call 31 of 30/);
+  assert.match(message, /taking too long/i);
+  assert.match(message, /update_task/, 'it names the reset the model can actually perform');
+  assert.match(message, /post-mortem/, 'and names what happens if it is ignored');
+  assert.notEqual(message, formatPulseLimitNotice({ count: 31, limit: 30 }), 'two audiences, two wordings');
+});
+
+test('normalizePulseFailLimit keeps the failure limit strictly above the wrap-up limit', () => {
+  assert.equal(PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT, 'the env is unset, so the default holds');
+  assert.equal(PULSE_FAIL_LIMIT_DEFAULT, 45, 'the failure limit defaults to 45');
+  assert.ok(PULSE_FAIL_LIMIT > PULSE_LIMIT, 'the failure limit is above the wrap-up limit');
+
+  assert.equal(normalizePulseFailLimit(60), 60, 'a usable value is kept');
+  assert.equal(normalizePulseFailLimit('abc'), 45, 'an unusable value falls back to the default');
+  assert.equal(normalizePulseFailLimit('0'), 45, '0 cannot disable the failure limit');
+  assert.equal(normalizePulseFailLimit('-5'), 45);
+  // The two crossings must never coincide, so a value at or below the wrap-up limit is
+  // lifted one call above it rather than trusted.
+  assert.equal(normalizePulseFailLimit(10, 45, 30), 31, 'a value below the wrap-up limit is lifted above it');
+  assert.equal(normalizePulseFailLimit(30, 45, 30), 31, 'a value equal to it is lifted too');
+});
+
+test('createTaskPulse reports the two crossings independently, each once', () => {
+  const pulse = createTaskPulse({ limit: 2, failLimit: 4 });
+  assert.equal(pulse.limit, 2);
+  assert.equal(pulse.failLimit, 4);
+
+  // Calls 1 and 2 are ordinary: neither limit is passed.
+  assert.deepEqual([pulse.tick().crossed, pulse.tick().crossed], [false, false]);
+
+  // Call 3 passes the wrap-up limit, not the failure one.
+  const wrap = pulse.tick();
+  assert.equal(wrap.crossed, true, 'the wrap-up crossing is news');
+  assert.equal(wrap.failedCrossing, false, 'the failure limit is not reached yet');
+  assert.equal(wrap.failed, false);
+
+  // Call 4 is still only past the wrap-up limit: the failure crossing needs its own call.
+  assert.equal(pulse.tick().crossed, false, 'the wrap-up notice must not repeat');
+
+  // Call 5 passes the failure limit, exactly once.
+  const fail = pulse.tick();
+  assert.equal(fail.crossed, false, 'the wrap-up crossing is not re-announced');
+  assert.equal(fail.failedCrossing, true, 'the failure crossing is news');
+  assert.equal(fail.failed, true, 'and the snapshot says the stretch has failed');
+  assert.equal(fail.failLimit, 4);
+  assert.equal(fail.failRemaining, 0);
+  assert.equal(pulse.tick().failedCrossing, false, 'the failure notice must not repeat either');
+
+  // A reset arms both crossings again.
+  pulse.reset('item-completed');
+  assert.equal(pulse.count, 0);
+  assert.equal(pulse.stats().failed, false);
+  assert.equal(pulse.tick().crossed, false);
+});
+
+test('a configuration cannot put the failure limit at or below the wrap-up limit', () => {
+  // The drift gate abandons an item, so a failure limit the model never saw a warning
+  // before would take the item away without the wrap-up ever landing.
+  const pulse = createTaskPulse({ limit: 30, failLimit: 10 });
+  assert.ok(pulse.failLimit > pulse.limit, 'the failure limit is lifted above the wrap-up one');
+  assert.equal(pulse.failLimit, 31);
+});
+
+test('formatPulseFailNotice says the item is being abandoned', () => {
+  const notice = formatPulseFailNotice({ count: 46, limit: 45 });
+  assert.match(notice, /passed its failure limit: call 46 of 45/);
+  assert.match(notice, /abandoned/);
+  assert.match(notice, /post-mortem/);
 });
 
 test('createTaskPulse counts calls, reports the first crossing once, and resets with a reason', () => {
@@ -84,7 +167,6 @@ test('createTaskPulse counts calls, reports the first crossing once, and resets 
   assert.equal(crossing.crossed, true, 'the first call past the cap is news');
 
   assert.equal(pulse.tick().crossed, false, 'the notice must not repeat on every later call');
-
   const reset = pulse.reset('compaction');
   assert.equal(reset.count, 0, 'a reset puts the counter back to 0');
   assert.equal(reset.reason, 'compaction');
@@ -93,8 +175,8 @@ test('createTaskPulse counts calls, reports the first crossing once, and resets 
 
   assert.deepEqual(
     [...PULSE_RESET_REASONS].sort(),
-    ['compaction', 'item-completed', 'manual', 'start'],
-    'the two resets the backlog names are first-class reasons'
+    ['compaction', 'drift-abandoned', 'item-completed', 'manual', 'start'],
+    'the two resets the backlog names are first-class reasons, and so is an abandoned item'
   );
 });
 

@@ -105,7 +105,7 @@ const { definition, execute } = defineTool({
       },
       status: {
         type: 'string',
-        description: 'New value for the "status:" line: "pending", "done", or "in progress: <item>".'
+          description: 'New value for the "status:" line: "pending", "done", "failed", or "in progress: <item>".'
       },
       steps: {
         type: 'array',

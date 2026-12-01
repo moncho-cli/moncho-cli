@@ -1,0 +1,49 @@
+id: agent/drift-gate
+domain: agent
+title: What the host does when the model-call pulse crosses its failure limit
+status: active
+summary: >
+  The model-call pulse has two limits: the wrap-up limit (PULSE_LIMIT, 30) warns the model it
+  is taking too long, and the higher failure limit (PULSE_FAIL_LIMIT, 45) is where the host
+  stops asking. At that second crossing runDriftGate() abandons the item in flight — its
+  task.md line becomes "- [x] <text> — FAILED (abandoned) at model call N of M" so the
+  checklist closes it and the work drive moves on, the plan's status becomes the canonical
+  "failed" with the steps kept and a pointer to the record, a numbered post-mortem file is
+  written in the session folder, and the checklist advances to the next pending item (or
+  closes as failed). The turn ends there without sending the counted call
+  (app/turn-runner.js reads the report the manager left on driftReport), and the pulse resets
+  with reason "drift-abandoned" so the next item is not born past both limits. The gate is a
+  deterministic host action rather than a second counter — it runs off the pulse's own
+  failedCrossing report in ConversationManager.beginModelCall — and it is forgiving: with no
+  session, no checklist or no open item it reports a reason and touches nothing. A
+  [Tracking] row worded "FAILED (abandoned)" and the transient failure notice are
+  presentation only, never chunks.
+code:
+  - path: app/drift-gate.js
+    symbols: [POST_MORTEM_PREFIX, FAILED_ITEM_SUFFIX, failedItemText, formatPostMortem, nextPostMortemPath, runDriftGate]
+  - path: app/conversation-manager.js
+    symbols: [ConversationManager]
+  - path: app/turn-runner.js
+    symbols: [runTurn, isAbortFailure]
+  - path: app/tracking-notice.js
+    symbols: [TRACKING_NOTICE_PREFIX, formatTrackingUpdate, createTrackingNotifier]
+  - path: utils/tracking-format.js
+    symbols: [STATUS_STATES, isCanonicalStatus, normalizeStatus, renderTaskFile, renderPlanFile]
+  - path: utils/task-pulse.js
+    symbols: [PULSE_RESET_REASONS, normalizePulseFailLimit, formatPulseFailNotice, createTaskPulse]
+  - path: utils/tracking-store.js
+    symbols: [trackingPaths, readTaskContent, readPlanContent, writeTaskContent, writePlanContent]
+  - path: config/constants.js
+    symbols: [PULSE_LIMIT, PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT]
+tests:
+  - path: tests/drift-gate.test.js
+    cases:
+      - "failedItemText keeps the item and appends the marker with the call that spent it"
+      - "formatPostMortem is a deterministic document built only from its arguments"
+      - "nextPostMortemPath numbers the file and answers null with no session folder"
+      - "runDriftGate marks the item failed, closes the plan and writes a post-mortem"
+      - "a second abandonment writes the next post-mortem rather than overwriting the first"
+      - "the gate closes the checklist when nothing is left to continue with"
+      - "the gate is a no-op, with a reason, when there is nothing to abandon"
+      - "the failure crossing runs the gate through the manager and resets the pulse"
+      - "the turn ends when the gate fired, so the work lock moves to the next item"

@@ -49,6 +49,12 @@ export function formatTrackingUpdate(update = {}) {
   if (action === 'complete' && update.completed) {
     lines.push(`${TRACKING_NOTICE_PREFIX} ${TASK_FILE} · ${quoted(update.completed)} done — ${ratio(update.progress)} items`
       + (update.next ? `, next: ${quoted(update.next)}` : ', checklist finished'));
+  } else if (action === 'failed' && update.item) {
+    // The host abandoned the item because the model-call pulse crossed its failure limit
+    // (`docs/agent/drift-gate`). It is announced like a completion — a `[Tracking]` row, not a
+    // chunk — but worded so it can never be mistaken for one.
+    lines.push(`${TRACKING_NOTICE_PREFIX} ${TASK_FILE} · ${quoted(update.item)} FAILED (abandoned)`
+      + (update.next ? ` — continuing with: ${quoted(update.next)}` : ' — checklist finished'));
   } else if (action === 'status') {
     lines.push(`${TRACKING_NOTICE_PREFIX} ${TASK_FILE} · status: ${String(update.status ?? '').trim() || 'pending'}`);
   } else if (action === 'start' && update.next) {

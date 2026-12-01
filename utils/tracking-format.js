@@ -9,7 +9,7 @@ import { parseCheckboxItems, readStatusLine, CHECKBOX_PATTERN } from './plan-fil
  *
  *     # <title>
  *
- *     status: <pending | in progress: <item> | done>
+ *     status: <pending | in progress: <item> | done | failed>
  *
  *     ## Items          (## Steps in the plan)
  *
@@ -43,8 +43,16 @@ export const ITEMS_HEADING = '## Items';
 export const STEPS_HEADING = '## Steps';
 /** The optional heading that holds human commentary in either file. */
 export const NOTES_HEADING = '## Notes';
-/** The canonical status states; `in progress` may be followed by `: <item>`. */
-export const STATUS_STATES = Object.freeze(['pending', 'in progress', 'done']);
+/**
+ * The canonical status states; `in progress` may be followed by `: <item>`.
+ *
+ * `failed` is the fourth, and it is not a synonym for `done`: it records an item the **host
+ * abandoned** when the model-call pulse crossed its failure limit (`docs/agent/drift-gate`),
+ * or a plan closed that way. It is a canonical form rather than free prose because "this was
+ * given up on, not finished" has to be machine-readable — a reader that could not tell the
+ * two apart would count an abandoned item as work completed.
+ */
+export const STATUS_STATES = Object.freeze(['pending', 'in progress', 'done', 'failed']);
 
 const TITLE_PATTERN = /^#[ \t]+(\S.*)$/m;
 const HEADING_PATTERN = /^##[ \t]+(\S.*)$/m;
@@ -73,7 +81,7 @@ export function trackingTemplate(kind = 'task') {
   return [
     kind === 'plan' ? '# <the item this plan is for>' : TASK_TITLE,
     '',
-    'status: <pending | in progress: <item> | done>',
+      'status: <pending | in progress: <item> | done | failed>',
     '',
     heading,
     '',
@@ -93,7 +101,7 @@ export function trackingTemplate(kind = 'task') {
 export function isCanonicalStatus(status) {
   const value = String(status ?? '').trim().toLowerCase();
   if (value === '') return false;
-  if (value === 'pending' || value === 'done') return true;
+  if (value === 'pending' || value === 'done' || value === 'failed') return true;
   return value === 'in progress' || value.startsWith('in progress:');
 }
 
@@ -102,6 +110,7 @@ export function normalizeStatus(status) {
   const value = String(status ?? '').trim();
   if (value === '') return 'pending';
   if (/^done\b/i.test(value)) return 'done';
+  if (/^failed\b/i.test(value)) return 'failed';
   if (/^pending\b/i.test(value)) return 'pending';
   if (/^in\s*progress\s*:?\s*(.*)$/i.test(value)) {
     const rest = value.replace(/^in\s*progress\s*:?\s*/i, '').trim();
