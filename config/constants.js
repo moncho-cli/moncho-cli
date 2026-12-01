@@ -488,6 +488,35 @@ export const APPROACH_MAX_REFUSALS = toPositiveInt(process.env.APPROACH_MAX_REFU
  */
 export const LOOP_REASK_MAX = toPositiveInt(process.env.LOOP_REASK_MAX, 2);
 
+/**
+ * How many times one turn may be re-asked after an answer that carried no text and no tool
+ * call before the turn is allowed to end on it (docs/agent/empty-reply). The rule is
+ * enforced, not merely instructed, but a model that never answers would otherwise loop at
+ * full provider cost with nothing to show for it: after this many re-asks the blank answer
+ * is accepted and the turn ends.
+ */
+export const EMPTY_REPLY_MAX = toPositiveInt(process.env.EMPTY_REPLY_MAX, 2);
+
+/**
+ * How the secret write gate treats a write that carries a credential into a file git tracks
+ * (`docs/context/secret-write-gate`).
+ *
+ *  - `off`   — nothing is checked, exactly as before the gate existed;
+ *  - `advice`— the write is refused **once** and the model is told why, then the next
+ *              attempt is accepted: one warning per flagged write, and the model decides;
+ *  - `block` — the write is refused however many times it is sent.
+ *
+ * Read when the write is asked rather than once at import, like `hostFenceEnabled()`: the
+ * suite runs in one process and flips the level per case, while a production process never
+ * changes its environment mid-run.
+ */
+export const SECRET_WRITE_LEVELS = Object.freeze(['off', 'advice', 'block']);
+
+export function secretWriteLevel() {
+  const raw = String(process.env.SECRET_WRITE_LEVEL ?? '').trim().toLowerCase();
+  return SECRET_WRITE_LEVELS.includes(raw) ? raw : 'advice';
+}
+
 // ---------------------------------------------------------------------------
 // File size budget (task-backlog: "while we chose to develop with a hard limit
 // of 300 lines, this must be configurable, ......")

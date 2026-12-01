@@ -1,0 +1,43 @@
+id: agent/empty-reply
+domain: agent
+title: An assistant message with no text and no tool call does not end a turn
+status: active
+summary: >
+  An assistant message carrying no tool call and no text answers nothing, and the turn loop
+  used to read it as the reply that closes the turn — storing a blank assistant chunk and
+  returning to the keyboard with the work still pending, so the user could not tell a
+  provider that answered nothing from a task that finished. Neither existing rule catches it:
+  the retry for a missing answer fires only when the whole response is absent, and the
+  approach rule reads content only when tool_calls are present. So app/empty-reply.js is the
+  policy as values — isEmptyReply() (no tool call and no prose, the prose test being the one
+  the approach rule already uses), EMPTY_REPLY_INSTRUCTION (which names both exits: make the
+  next call, or write the closing reply), EMPTY_REPLY_NOTICE / EMPTY_REPLY_EXHAUSTED_NOTICE,
+  and needsEmptyReplyReask() as the bound — and app/turn-runner.js is the enforcement: a blank
+  tool-free answer is refused while the turn has budget, the model is asked again through a
+  user chunk carrying the instruction so the next call actually sends it, and after
+  EMPTY_REPLY_MAX (default 2, EMPTY_REPLY_MAX env var) re-asks the blank answer is accepted
+  and the turn ends with the skip announced once, so the turn is never starved. A message the
+  user queues mid-turn re-arms the guard, and emptyReplyMaxReasks: 0 — the default — leaves
+  the guard inert so every existing wiring and stub session behaves as it did. It is not a
+  minimum length on prose: a one-word answer is prose and the turn ends on it.
+code:
+  - path: app/empty-reply.js
+    symbols: [EMPTY_REPLY_CODE, EMPTY_REPLY_NOTICE, EMPTY_REPLY_EXHAUSTED_NOTICE, EMPTY_REPLY_INSTRUCTION, isEmptyReply, needsEmptyReplyReask]
+  - path: app/turn-runner.js
+    symbols: [runTurn, isAbortFailure]
+  - path: app/conversation-manager.js
+    symbols: [ConversationManager]
+  - path: config/constants.js
+    symbols: [EMPTY_REPLY_MAX]
+  - path: main.js
+    symbols: [main]
+tests:
+  - path: tests/empty-reply.test.js
+    cases:
+      - "a message with no text and no tool call is not an answer"
+      - "a message that carries prose or a tool call is an answer"
+      - "the re-ask is bounded, so a model that will not answer cannot loop forever"
+      - "a blank answer does not end the turn: the model is told and asked again"
+      - "the bound is spent and the blank answer is accepted, with the skip said once"
+      - "a session that declares no bound accepts a blank answer exactly as it always did"
+      - "a tool batch is untouched by the guard, and a blank one is not re-asked twice"

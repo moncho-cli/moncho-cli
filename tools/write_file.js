@@ -6,6 +6,7 @@ import { recordWriteCapture } from '../utils/write-journal.js';
 import { defineTool } from '../utils/tool-schema.js';
 import { canonicalTrackingWrite, isToolOwnedFile, trackingLocationRefusal } from '../utils/tracking-fence.js';
 import { hostExecutableRefusal } from '../utils/host-fence.js';
+import { addedTextOfCall, secretWriteRefusal } from '../utils/secret-write-guard.js';
 
 /**
  * Overwrite a file with verified, atomic writes (see utils/file-io.js).
@@ -56,13 +57,24 @@ const { definition, execute } = defineTool({
       const hostExec = hostExecutableRefusal(args.path);
       if (hostExec) return JSON.stringify(hostExec);
 
-        const tracking = canonicalTrackingWrite(args.path, args.content);
-        const content = tracking ? tracking.content : args.content;
-        // The bytes around the write are captured for the screen, never returned: the
-        // value below is what the model is billed for on every later call, so a diff
-        // cannot ride on it (utils/write-journal.js).
-        const existed = fs.existsSync(resolveProjectPath(args.path));
-        const before = existed ? fs.readFileSync(resolveProjectPath(args.path), 'utf-8') : null;
+      // A payload carrying a credential into a file git tracks is refused before the bytes
+      // land: masking guards the read boundary, and a committed secret is past undoing
+      // (utils/secret-write-guard.js). The level is configured — `advice` warns once per
+      // flagged write and lets the re-send through, `block` never accepts it.
+      const secret = secretWriteRefusal({
+        tool: 'write_file',
+        path: args.path,
+        added: addedTextOfCall('write_file', args),
+      });
+      if (secret) return JSON.stringify(secret);
+
+      const tracking = canonicalTrackingWrite(args.path, args.content);
+      const content = tracking ? tracking.content : args.content;
+      // The bytes around the write are captured for the screen, never returned: the
+      // value below is what the model is billed for on every later call, so a diff
+      // cannot ride on it (utils/write-journal.js).
+      const existed = fs.existsSync(resolveProjectPath(args.path));
+      const before = existed ? fs.readFileSync(resolveProjectPath(args.path), 'utf-8') : null;
         const result = writeFileVerified(args.path, content);
         recordWriteCapture({ path: args.path, before, after: content, created: !existed });
       // The bytes on disk are now the model's own: no stale view is left to guard.

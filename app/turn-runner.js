@@ -44,6 +44,14 @@ import {
   isApproachAnnouncement,
   needsApproach,
 } from './approach-gate.js';
+import {
+  EMPTY_REPLY_CODE,
+  EMPTY_REPLY_EXHAUSTED_NOTICE,
+  EMPTY_REPLY_INSTRUCTION,
+  EMPTY_REPLY_NOTICE,
+  isEmptyReply,
+  needsEmptyReplyReask,
+} from './empty-reply.js';
 
 /** True when a provider failure is an abort in any of the shapes it arrives in. */
 export function isAbortFailure(error) {
@@ -147,6 +155,13 @@ export async function runTurn(session, userInput) {
   let addressed = false;
   let approachRefusals = 0;
   let skipAnnounced = false;
+  // The empty-reply guard (docs/agent/empty-reply). An answer with no text and no tool call
+  // answers nothing, so it must not close the turn: `emptyReplies` counts how many blank
+  // answers this turn has already been re-asked for. A session that declares no bound is not
+  // policed at all, which is what keeps a stub session behaving exactly as it did.
+  const emptyMax = Number(session.emptyReplyMaxReasks) || 0;
+  let emptyReplies = 0;
+  let emptyExhaustedAnnounced = false;
 
   contextWindow.add({ role: 'user', content: userInput });
   // The first chunk of a turn is the moment the conversation starts existing on disk:
@@ -178,11 +193,15 @@ export async function runTurn(session, userInput) {
     // (task-backlog item 48). Injecting it re-arms the approach rule — a steer is a new
     // thing asked for, so the model owes it a seed of its own — and nothing is injected
     // when nothing was queued, so a session with no queue is unchanged.
-    if (injectQueuedMessage(session, echo)) {
-      addressed = false;
-      approachRefusals = 0;
-      skipAnnounced = false;
-    }
+      if (injectQueuedMessage(session, echo)) {
+        addressed = false;
+        approachRefusals = 0;
+        skipAnnounced = false;
+        // A steer is a new demand, so the empty-reply guard gets a fresh budget too: the
+        // model was asked something new, and it is owed the same room to answer it.
+        emptyReplies = 0;
+        emptyExhaustedAnnounced = false;
+      }
 
     // Never call the model with an over-budget window. A compaction rewrote the
     // window, so the pulse starts again from 0.
@@ -273,6 +292,37 @@ export async function runTurn(session, userInput) {
           if (forced?.compacted) session.resetPulse('compaction');
         }
       } else {
+        // The empty-reply guard (docs/agent/empty-reply): a message with no tool call and no
+        // text is not an answer. Storing it would end the turn silently — nothing ran, nothing
+        // was said, and the user is left with a blank reply where the work should be. The
+        // model is told so in a `user` chunk it can see, and asked again; the re-ask is
+        // bounded like the approach rule, so a model that will not answer cannot loop forever.
+        if (isEmptyReply(data.message) && emptyMax > 0) {
+          if (needsEmptyReplyReask({ empties: emptyReplies, max: emptyMax })) {
+            emptyReplies += 1;
+            logEvent('warn', 'empty-reply', 'the provider answered with no text and no tool call; re-asking', {
+              reasks: emptyReplies,
+              max: emptyMax,
+            });
+            session.notifyNotice('warn', EMPTY_REPLY_NOTICE, { code: EMPTY_REPLY_CODE });
+            session.contextWindow.add({ role: 'user', content: EMPTY_REPLY_INSTRUCTION });
+            echo('user', EMPTY_REPLY_INSTRUCTION);
+            session.notifyChunksChanged?.('empty-reply');
+            session.notifyContextChange();
+            continue;
+          }
+          // The bound is spent and the answer is still blank. The rule was enforced; the turn
+          // must not hang on a model that will not speak, so it ends and the skip is said once.
+          if (!emptyExhaustedAnnounced) {
+            emptyExhaustedAnnounced = true;
+            logEvent('warn', 'empty-reply', 'the re-ask bound is spent on an empty answer; ending the turn', {
+              reasks: emptyReplies,
+              max: emptyMax,
+            });
+            session.notifyNotice('warn', EMPTY_REPLY_EXHAUSTED_NOTICE, { code: 'empty-reply-exhausted' });
+          }
+        }
+
         const content = data.message.content;
         await session.handleFinalResponse(content !== undefined && content !== null ? content : '');
         return { ended: 'reply' };

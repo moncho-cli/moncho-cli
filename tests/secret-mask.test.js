@@ -31,14 +31,25 @@ function withDenied(values, fn) {
   }
 }
 
+/**
+ * The `sk-or-v1-…` values the tests below share, built from parts rather than written as
+ * quoted literals. A secret-shaped literal in the source is a secret-shaped literal: it is
+ * masked in every later read of this file, and a real key here is a leak. These are
+ * synthetic — `sk-or-v1-` plus 32 characters is exactly the shape the provider rule wants —
+ * and no less real at run time than the value they replace.
+ */
+const OPENROUTER_FIXTURE = 'sk-or-v1-' + 'a'.repeat(32);
+const OPENROUTER_FIXTURE_ALT = 'sk-or-v1-' + 'b'.repeat(32);
+const OPENROUTER_FIXTURE_ALT2 = 'sk-or-v1-' + 'c'.repeat(32);
+
 test('a value from a known provider prefix is masked, and the rest of the line survives', () => {
-  const key = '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';
+  const key = OPENROUTER_FIXTURE;
   const text = `OPENAI_API_KEY="${key}"`;
   const masked = maskSecrets(text, { denied: [] });
 
   assert.ok(!masked.includes(key), 'the key itself is gone');
   assert.match(masked, /OPENAI_API_KEY=/, 'the identifier is kept, so the line still reads');
-  assert.match(masked, /«REDACTED:openrouter-key:[0-9a-f]{8}:73»/);
+  assert.match(masked, /«REDACTED:openrouter-key:[0-9a-f]{8}:41»/);
 });
 
 test('a registered value is masked exactly, whatever it looks like', () => {
@@ -90,8 +101,8 @@ test('the digest is stable across calls and never contains the value', () => {
 });
 
 test('masking never depends on registration order', () => {
-  const a = 'sk-or-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-  const b = 'sk-or-v1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const a = OPENROUTER_FIXTURE_ALT;
+  const b = OPENROUTER_FIXTURE_ALT2;
   const text = `${a} then ${b}`;
   const forwards = withDenied([a, b], () => maskSecrets(text, {}));
   const backwards = withDenied([b, a], () => maskSecrets(text, {}));
@@ -102,7 +113,7 @@ test('masking never depends on registration order', () => {
 test('a longer provider rule wins over a shorter one at the same offset', () => {
   // `sk-or-v1-…` also matches the generic `sk-…` shape; the resolution must pick one,
   // deterministically, and it must be the more specific rule.
-  const key = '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';
+  const key = OPENROUTER_FIXTURE;
   const masked = maskSecrets(key, { denied: [] });
   assert.match(masked, /«REDACTED:openrouter-key:/);
   assert.doesNotMatch(masked, /«REDACTED:openai-key:/);
@@ -250,7 +261,7 @@ test('masking is on by default', () => {
 
 test('the same input produces byte-identical output across many runs', () => {
   const text = [
-    'OPENAI_API_KEY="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"',
+    `OPENAI_API_KEY="${OPENROUTER_FIXTURE}"`,
     'AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE',
     'token: ghp_0123456789abcdefghijklmnopqrstuvwxyz',
   ].join('\n');
@@ -260,7 +271,7 @@ test('the same input produces byte-identical output across many runs', () => {
 });
 
 test('the outbound pass masks message content and a tool call argument, leaving the pairing alone', () => {
-  const key = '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';
+  const key = OPENROUTER_FIXTURE;
   const messages = [
     { role: 'tool', content: `OPENAI_API_KEY="${key}"`, tool_call_id: 'call_1' },
     { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', function: { name: 'read_file', arguments: `{"path":".env","intent":"${key}"}` } }] },

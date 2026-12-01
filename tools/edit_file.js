@@ -9,6 +9,7 @@ import { resolveProjectPath, PathSafetyError } from '../utils/path-safety.js';
 import { defineTool } from '../utils/tool-schema.js';
 import { isToolOwnedFile, trackingEditRefusal } from '../utils/tracking-fence.js';
 import { hostExecutableRefusal } from '../utils/host-fence.js';
+import { addedTextOfCall, secretWriteRefusal } from '../utils/secret-write-guard.js';
 
 /**
  * The one editing tool: literal search/replace as the routine path, a pasted unified
@@ -175,6 +176,18 @@ const { definition, execute } = defineTool({
       // question for these (`utils/host-fence.js`).
       const hostExec = hostExecutableRefusal(path);
       if (hostExec) return JSON.stringify(hostExec);
+
+      // A payload carrying a credential into a file git tracks is refused before the bytes
+      // land: only the strings this call *adds* are scanned, so a file that already holds a
+      // fixture stays editable (utils/secret-write-guard.js). The level is configured —
+      // `advice` warns once per flagged write and lets the re-send through, `block` never
+      // accepts it.
+      const secret = secretWriteRefusal({
+        tool: 'edit_file',
+        path,
+        added: addedTextOfCall('edit_file', args),
+      });
+      if (secret) return JSON.stringify(secret);
 
       // The search text — or the diff — was built from the bytes the model read: if those
       // bytes moved, matching against whatever is there now could land on the wrong region.

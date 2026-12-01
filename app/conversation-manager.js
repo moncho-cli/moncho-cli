@@ -96,6 +96,12 @@ export class ConversationManager {
     this.approachMaxRefusals = Number.isFinite(options.approachMaxRefusals)
       ? Math.max(0, Math.floor(options.approachMaxRefusals))
       : 0;
+    // How many times one turn may be re-asked after an assistant message that carried no
+    // text and no tool call, before the turn is allowed to end on it
+    // (`docs/agent/empty-reply`). `0` — the default — leaves a session unpoliced.
+    this.emptyReplyMaxReasks = Number.isFinite(options.emptyReplyMaxReasks)
+      ? Math.max(0, Math.floor(options.emptyReplyMaxReasks))
+      : 0;
     // The model-call pulse (utils/task-pulse.js): an injected counter keeps the
     // tests deterministic, and it is the object `update_task` resets through the
     // host registry.

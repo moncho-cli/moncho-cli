@@ -177,6 +177,8 @@ cp .env.moncho.example .env.moncho
 | `PROJECT_LANGUAGE` | unset | Language for tasks, docs and comments; the conversation still follows the user |
 | `FILE_LINE_LIMIT` | `600` | Lines a file may hold before it must be split |
 | `PULSE_LIMIT` | `30` | Model calls before the pulse notice |
+| `SECRET_WRITE_LEVEL` | `advice` | What happens when the agent writes a provider-shaped credential into a file git does **not** ignore: `advice` refuses the write once and tells the model, then accepts whatever it sends next; `block` refuses it however many times it is sent; `off` checks nothing. The agent's own state (`agent/`, `.env`, `.moncho*`) is gitignored, so a session save or a scratch file is never gated |
+| `EMPTY_REPLY_MAX` | `2` | How many times one turn is re-asked after the provider answered with neither text nor a tool call, before that answer is accepted and the turn ends |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `off` |
 | `LOG_FILE` | `agent/logs/moncho.log` | Where the operational log is written |
 | `LOG_MAX_BYTES` | `524288` | Rotation threshold; `0` turns rotation off |
@@ -290,6 +292,31 @@ region paints, which is what lets one command recolour a session already in prog
 
 In `design` and `work` mode the agent keeps `task.md` and `implementation_plan.md` up to
 date. The plan is reset when an item starts and ticked as each verified step lands.
+
+### Credentials and tracked files
+
+The agent will not write a provider-shaped credential into a file git tracks. The
+question it asks is not "does this look like a secret" but "could this reach a commit":
+its own state (`agent/`, `.env`, `.moncho*`) is gitignored, so saving a session or
+writing scratch files is never touched, while a key on its way into your source is
+stopped before the bytes land.
+
+`SECRET_WRITE_LEVEL` decides what happens when it is (see
+[Configuration](#configuration)):
+
+| Level | What the agent gets |
+| ----- | ------------------- |
+| `advice` (default) | the write is refused once, with a message saying why, and the next attempt goes through — so a synthetic fixture a test needs can still be written |
+| `block` | the write is refused however many times it is sent |
+| `off` | nothing is checked |
+
+Only the *added* bytes are checked, so a file that already holds a fixture stays
+editable, and only a credential with a recognizable provider shape counts — a
+high-entropy string in ordinary prose is left alone.
+
+Set `SECRET_WRITE_LEVEL="block"` if you would rather the agent never put one there at
+all. The gate is a backstop, not a guarantee: it does not cover what *you* commit, so
+keep real keys in `.env` and keep that file gitignored.
 
 ### The status line
 

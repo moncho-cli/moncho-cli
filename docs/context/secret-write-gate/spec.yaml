@@ -1,0 +1,42 @@
+id: context/secret-write-gate
+domain: context
+title: A credential the agent would write into a git-tracked file is refused, at advice or block
+status: active
+summary: >
+  The masking layer guards what leaves for the provider, not what lands on disk, and a real
+  provider key left as a test fixture was committed and pushed with nothing noticing. This gate
+  closes that gap at the two writers that can put arbitrary bytes in a file. It asks "could this
+  reach a commit?" rather than "does this contain a secret", so a path git ignores (agent/, .env,
+  .moncho*) is passed through whatever it carries; it scans only the bytes a call *adds* (a
+  write's content, an edit's replace strings or a pasted diff's added lines), so a file that
+  already holds a fixture stays editable and removing a secret is never blocked; and it keeps
+  only the matches the masker calls confident — a provider prefix or a registered value, never
+  the entropy heuristic, which is a caller's own judgement. The enforcement level is configured
+  by SECRET_WRITE_LEVEL and read when the write is asked: off checks nothing, advice (default)
+  refuses once and lets the re-send through so it is one warning per flagged write, and block
+  refuses however many times it is sent. A refusal is SECRET_IN_TRACKED_FILE and names the path,
+  the rule and the fingerprint — never the value — and it happens before writeFileVerified, so a
+  refused write leaves nothing behind. The advice memory is host state, never a chunk.
+code:
+  - path: utils/secret-write-guard.js
+    symbols: [addedTextOfCall, secretWriteRefusal, resetSecretWriteAdvice]
+  - path: utils/secret-mask.js
+    symbols: [maskSecretsDetailed]
+  - path: config/constants.js
+    symbols: [SECRET_WRITE_LEVELS, secretWriteLevel]
+  - path: tools/write_file.js
+    symbols: [execute]
+  - path: tools/edit_file.js
+    symbols: [execute]
+tests:
+  - path: tests/secret-write-gate.test.js
+    cases:
+      - "a confident credential into a tracked file is refused, and a registered value too"
+      - "the advice level warns once and lets the re-send through"
+      - "the block level refuses the write however many times it is sent"
+      - "off checks nothing, so the write goes through as before"
+      - "a gitignored path is never gated, because it could not reach a commit"
+      - "only the bytes a call adds are scanned, so an existing fixture stays editable"
+      - "the entropy heuristic alone is not a finding, only a confident shape is"
+      - "write_file refuses before the bytes land, and there is no file left behind"
+      - "edit_file refuses a replace that carries a credential into a tracked file"

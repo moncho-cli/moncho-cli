@@ -446,7 +446,7 @@ export function deniedValues() {
    * plus the same deny set gives the same result, always, with no process-wide state
    * involved in the answer.
    *
-   * @returns {{ text: string, matches: Array<{ rule: string, digest: string, length: number }> }}
+   * @returns {{ text: string, matches: Array<{ rule: string, digest: string, length: number, confident: boolean }> }}
    */
   export function maskSecretsDetailed(text, options = {}) {
     const input = typeof text === 'string' ? text : String(text ?? '');
@@ -473,6 +473,11 @@ export function deniedValues() {
       rule: span.rule,
       digest: fingerprint(span.value),
       length: span.value.length,
+      // Whether the *shape* was the whole evidence, as opposed to a heuristic that happened
+      // to fire. The write gate (`utils/secret-write-guard.js`) refuses only a confident
+      // match: `sk-or-v1-…` is a credential whoever wrote it, while a high-entropy run in
+      // prose is exactly the false positive a caller may knowingly keep.
+      confident: Boolean(span.confident),
     })),
   };
 }

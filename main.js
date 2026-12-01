@@ -29,7 +29,7 @@ import { createTrackingAnnouncer } from './app/tracking-block.js';
 import { createCollapseNotifier } from './app/collapse-notice.js';
 import {
   CONTEXT_MAX_LENGTH_OVERRIDE, BASE_URL, API_KEY, MODEL, describeModel,
-  APPROACH_MAX_REFUSALS,
+  APPROACH_MAX_REFUSALS, EMPTY_REPLY_MAX,
 } from './config/constants.js';
 import { ensureTrackingFiles } from './utils/tracking-store.js';
 import { resolveContextSize, formatContextLimit } from './utils/context-size.js';
@@ -234,6 +234,11 @@ async function main() {
     // refusals the batch runs and the skip is announced — and it comes from
     // `APPROACH_MAX_REFUSALS`.
     approachMaxRefusals: APPROACH_MAX_REFUSALS,
+    // The empty-reply rule (docs/agent/empty-reply): an answer with no text and no tool call
+    // answers nothing, so it must not end the turn silently. The bound is what keeps a model
+    // that will not answer from looping forever — after this many re-asks the blank answer is
+    // accepted — and it comes from `EMPTY_REPLY_MAX`.
+    emptyReplyMaxReasks: EMPTY_REPLY_MAX,
     // The record follows the conversation, not the turn (app/session-autosave.js):
     // the first chunk of a turn writes it at once, and a burst of chunks in one tick
     // is coalesced into the next write instead of one write per chunk.

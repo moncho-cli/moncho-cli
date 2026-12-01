@@ -37,6 +37,8 @@ specs:
   - agent/file-size-budget
   - agent/line-paging
   - agent/loop-guard
+  - agent/empty-reply
+  - context/secret-write-gate
   - agent/drift-gate
   - agent/repeat-failure
   - agent/project-rules
