@@ -9,6 +9,7 @@ import {
 } from '../config/constants.js';
 import { resolveProjectPath } from './path-safety.js';
 import { getLogger } from './host.js';
+import { maskSecrets } from './secret-mask.js';
 import {
   LOG_LEVELS,
   LOG_LEVEL_ORDER,
@@ -164,7 +165,7 @@ export function createLogger({
 
   const log = (eventLevel, scope, message, details = null) => {
     if (!levelEnabled(eventLevel, threshold)) return null;
-    const line = formatLogLine({ at: now(), level: eventLevel, scope, message, details });
+    const line = maskSecrets(formatLogLine({ at: now(), level: eventLevel, scope, message, details }));
     return write(line) ? line : null;
   };
 

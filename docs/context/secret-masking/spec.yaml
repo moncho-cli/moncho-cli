@@ -1,0 +1,72 @@
+id: context/secret-masking
+domain: context
+title: Deterministic best-effort masking of secret-looking values at the tool boundary and on the outbound request
+status: active
+summary: >
+  Every tool result is masked as its chunk is built, so a read, a grep or a command output
+  never carries a secret into the model context unmasked. The mask is a function of the value
+  itself — a truncated digest, never a counter — so the same secret masks identically in every
+  run, two secrets stay distinguishable, and masking is idempotent. Four layers run cheapest
+  and most confident first: known provider prefixes (unconditional), exactly-registered values
+  (whatever their shape, above MIN_DENIED_LENGTH), a generic keyword+operator+entropy rule that
+  keeps the identifier and replaces only the value, and a Shannon-entropy fallback over long
+  runs. The hex layer is off by default because commit shas and object ids are random-looking
+  but not secret. A second outbound pass masks the conversation half of the provider request,
+  catching secrets that entered the window by another route. Masking is model-facing only: the
+  user's screen keeps the real text. Nothing secret is written to a local file either: maskChunks()
+  masks the chunks at the persistence boundary, so context.json and conversation.json hold exactly
+  what the model was shown — and the live window is untouched, because only the entries whose
+  content really changed are copied. The collapse capture, the operational log (masked per line,
+  so no call site can leak by accident) and the reasoning capture are masked at their own sinks,
+  the streaming trace being rewritten masked whole once the stream ends so a value split across a
+  delta boundary is still caught. Both passes also mask a tool call's arguments string — the
+  pairing is by id and tool_call_id, never by the arguments, so leaving them alone was a hole.
+  The user's own clipboard copy is deliberately not masked.
+  Best effort is the honest description — a short,
+  low-entropy value with no keyword nearby matches nothing.
+code:
+  - path: utils/secret-mask.js
+    symbols: [MASK_ENABLED, ENTROPY_THRESHOLD, ENTROPY_MIN_RUN, ENTROPY_MAX_RUN, HEX_RUNS_ENABLED, MIN_DENIED_LENGTH, MASK_PREFIX, MASK_SUFFIX, shannonEntropy, looksRandom, isAllowlisted, fingerprint, maskFor, addDeniedValue, setDeniedValues, deniedValues, maskSecretsDetailed, maskSecrets, maskingEnabled, maskMessages, maskChunks]
+  - path: app/tool-batch.js
+    symbols: [modelFacingResult, dispatchToolCalls, handleToolBatch]
+  - path: app/session-recorder.js
+    symbols: [createSessionRecorder, listStoredSessions, loadStoredSession, loadLatestSession]
+  - path: app/item-collapse-runner.js
+    symbols: [runItemCollapse]
+  - path: utils/logger.js
+    symbols: [rotateLog, createLogger, logEvent]
+tests:
+  - path: tests/secret-mask.test.js
+    cases:
+      - a value from a known provider prefix is masked, and the rest of the line survives
+      - a registered value is masked exactly, whatever it looks like
+      - the mask is a function of the value, so the same secret masks the same way everywhere
+      - two different secrets mask differently, so the model can still tell them apart
+      - "masking is idempotent: already-masked text is returned unchanged"
+      - the digest is stable across calls and never contains the value
+      - masking never depends on registration order
+      - a longer provider rule wins over a shorter one at the same offset
+      - a private key block is masked whole, header to footer
+      - credentials inside a URL are masked but the scheme and host stay
+      - the generic rule needs a keyword and a value with entropy
+      - the entropy fallback catches a key with no known format
+      - a long camel-cased identifier is not mistaken for a key
+      - prose, paths and placeholders are not masked
+      - a hex object id is left alone by default, and masked when the layer is asked for
+      - an allowlisted value is not masked even when a heuristic matches it
+      - a confident match is masked even when it looks allowlisted
+      - the layer is skippable, and masking reports what it did
+      - text that is not a string is handled without throwing
+      - too-short registered values are ignored rather than trusted
+      - the mask format is stable and its framing cannot nest
+      - the entropy primitive is discriminating only over a long run, not over prose
+      - masking is on by default
+      - the same input produces byte-identical output across many runs
+      - the outbound pass masks message content and a tool call argument, leaving the pairing alone
+      - a tool call argument is masked too, because a model writes credentials into one
+      - the outbound pass returns non-string and malformed content untouched
+      - the persistence pass masks a chunk that never crossed the tool boundary
+      - the persistence pass copies only the chunks it changed, and leaves the rest alone
+      - the persistence pass returns non-array and malformed input untouched
+      - a session save leaves no secret in the files it writes
+      - a log line is masked at the sink, whatever the caller passes

@@ -1,0 +1,39 @@
+id: agent/loop-guard
+domain: agent
+title: A bounded, deterministic re-ask that keeps work mode looping while task.md has unchecked items
+status: active
+summary: >
+  While the work lock is engaged and task.md still has unchecked items, a turn that ends
+  without saying it needs the user is re-asked rather than handing control back. The decision
+  is pure and deterministic (needsReask in app/loop-guard.js): a work flag, the parsed
+  checklist, the reply text and the re-ask counters in, a boolean out. A checklist that is
+  missing or finished enforces nothing, and the guard is inert when work:on is off. The model
+  states a need with the literal [NEEDS_USER] marker, which is the only way to ask for the
+  user — a reply that merely stops is not a request for help — and the marker is restated in
+  the re-ask prompt so the way to answer is visible. The re-ask is bounded by LOOP_REASK_MAX
+  (default 2, LOOP_REASK_MAX env var) and the counter resets whenever the set of pending items
+  changes, so real progress earns a fresh budget. The re-ask rides the same nextPrompt() seam
+  as every other prompt, so a message typed by the user still wins. The reply is read from the
+  conversation itself, the assistant chunk the model can also see.
+code:
+  - path: app/loop-guard.js
+    symbols: [NEEDS_USER_MARKER, LOOP_REASK_CODE, LOOP_REASK_NOTICE, LOOP_REASK_EXHAUSTED_NOTICE, LOOP_REASK_INSTRUCTION, wantsUser, pendingItems, needsReask, formatReaskPrompt]
+  - path: app/session-loop.js
+    symbols: [lastReplyText, runSessionLoop, askForPrompt]
+  - path: app/work-drive.js
+    symbols: [readChecklist, nextPendingItem, formatWorkPrompt]
+  - path: config/constants.js
+    symbols: [LOOP_REASK_MAX]
+tests:
+  - path: tests/loop-guard.test.js
+    cases:
+      - a pending item under the work lock forces a re-ask instead of returning to the user
+      - the guard is inert when the work lock is off
+      - a finished checklist needs no re-ask, so the session may go quiet
+      - a session with no task.md has nothing to walk, so nothing is enforced
+      - the marker is the one way a reply says it needs the user
+      - a reply carrying the marker is respected, so a real question is never suppressed
+      - the re-ask is bounded, so a model that will not answer cannot loop forever
+      - a zero bound disables the guard entirely
+      - the re-ask prompt names the items still open, so the model is told what it left
+      - pendingItems keeps order and reports only what is open

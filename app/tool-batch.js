@@ -1,4 +1,5 @@
 import { MAX_PARALLEL_TOOL_CALLS } from '../config/constants.js';
+import { maskSecrets } from '../utils/secret-mask.js';
 import { detectCompactionRequest } from './compaction-request.js';
 import { guardToolCall, formatGuardRefusal } from './tool-guard.js';
 import { formatRefusalLine } from './refusal-line.js';
@@ -112,6 +113,25 @@ export async function dispatchToolCalls(entries = [], toolFunctions = {}, { sign
     }
     return outcome;
   }));
+}
+
+/**
+ * The result as the **model** receives it: secret-looking values masked.
+ *
+ * Masking belongs here rather than in the tool wrapper, because this is the point where a
+ * result stops being a tool's return value and becomes context — and because it is the one
+ * place every result passes through, so a tool added later is covered without knowing the
+ * filter exists (`utils/secret-mask.js`). The user's own screen keeps the real text: their
+ * terminal is not the leak, the provider's context is.
+ *
+ * The control channel is read from the **raw** result just above
+ * (`detectCompactionRequest`), so a payload that *is* an instruction — not data — is left
+ * untouched: a masked `COMPACTION_REQUESTED` would stop being a request.
+ */
+function modelFacingResult(result) {
+  if (typeof result !== 'string') return result;
+  if (detectCompactionRequest(result)) return result;
+  return maskSecrets(result);
 }
 
 /**
@@ -254,12 +274,12 @@ export async function handleToolBatch({
     adding({
       role: 'tool',
       tool_call_id: outcome.id,
-      content: batchChunk({
-        call: { ...outcome, storedIntent },
-        result: outcome.result,
-        isError: outcome.isError,
-        calls: plan.total,
-      }),
+        content: batchChunk({
+          call: { ...outcome, storedIntent },
+          result: modelFacingResult(outcome.result),
+          isError: outcome.isError,
+          calls: plan.total,
+        }),
     });
     // A refused call is news: one line to the reader, the structured refusal to the model.
     if (outcome.refused) log(formatRefusalLine({ name: outcome.name, ...outcome.refusal }));
@@ -279,12 +299,12 @@ export async function handleToolBatch({
     adding({
       role: 'tool',
       tool_call_id: call.id,
-      content: batchChunk({
-        call,
-        result: formatBatchRefusal({ name: call.name, requested: plan.total, max: plan.max }),
-        isError: true,
-        calls: plan.total,
-      }),
+        content: batchChunk({
+          call,
+          result: modelFacingResult(formatBatchRefusal({ name: call.name, requested: plan.total, max: plan.max })),
+          isError: true,
+          calls: plan.total,
+        }),
     });
     notifyChange();
     order.push(call.id);

@@ -5,6 +5,15 @@ import { reloadConversation } from './session-replay.js';
 import { registerSession, clearSession } from '../utils/host.js';
 import { ensureTrackingFiles } from '../utils/tracking-store.js';
 import { rememberAppliedSkin, restoreSessionSkin } from './skin-host.js';
+import { readChecklist } from './work-drive.js';
+import { LOOP_REASK_MAX } from '../config/constants.js';
+import {
+  LOOP_REASK_EXHAUSTED_NOTICE,
+  LOOP_REASK_NOTICE,
+  formatReaskPrompt,
+  needsReask,
+  pendingItems,
+} from './loop-guard.js';
 
 /**
  * The host turn loop, kept out of `main.js` so startup stays wiring.
@@ -248,6 +257,25 @@ export async function handleCommand(input, {
 }
 
 /**
+ * The text of the last assistant chunk in the window, or `''`.
+ *
+ * This is how the loop guard reads "what the model just said": the reply is an ordinary
+ * chunk (`app/manager-turn.js#storeFinalResponse`), so the guard needs no extra plumbing —
+ * it reads the conversation, which is the record the model itself can see. Defensive: a
+ * manager without a window, or a window with no assistant chunk yet, answers `''`, which
+ * the guard reads as "no stated need" rather than as a failure.
+ */
+function lastReplyText(manager) {
+  const chunks = manager?.contextWindow?.chunks;
+  if (!Array.isArray(chunks)) return '';
+  for (let i = chunks.length - 1; i >= 0; i -= 1) {
+    const chunk = chunks[i];
+    if (chunk?.role === 'assistant' && typeof chunk.content === 'string') return chunk.content;
+  }
+  return '';
+}
+
+/**
  * Run the session until the user leaves it.
  *
  * @param {object} options
@@ -310,6 +338,14 @@ export async function runSessionLoop({
   // command is answered without one, and an aborted turn leaves the count where it was.
   let turnsTaken = 0;
 
+  // The work-mode loop guard's state (app/loop-guard.js): the re-ask prompt waiting to be
+  // handed to the next turn, how many times the guard has re-asked for the current set of
+  // pending items, and the signature of that set — progress resets the counter.
+  let reaskPrompt = null;
+  let loopReasks = 0;
+  let loopSignature = null;
+  const loopReaskMax = LOOP_REASK_MAX;
+
   while (true) {
     // Between two turns -- and only there -- the pending-message queue is drained
     // (app/message-queue.js#nextPrompt): a message typed while the last turn was in
@@ -320,16 +356,21 @@ export async function runSessionLoop({
     // time would work the first before the second was even read. `drainAll` is offered
     // only when the front end really has one — `nextPrompt()` prefers it, so a stand-in
     // that merely returns `[]` would silently swallow the messages `dequeue` holds.
-    const userInput = await nextPrompt({
-      drainAll: typeof tui?.drainAll === 'function' ? () => tui.drainAll() : null,
-      dequeue: () => tui?.dequeue(),
-      // The keyboard is the *third* source of a prompt: the queue is drained first, and
-      // while `work:on` the self-drive (app/work-drive.js) hands over the next task.md
-      // item, so the session keeps walking the checklist in its own conversation instead
-      // of waiting for a keystroke. A typed message still wins, which is what makes live
-      // steering work.
-      ask: () => askForPrompt({ drive, cli, tui, exec }),
-    });
+      // A re-ask the loop guard queued (`app/loop-guard.js`) rides the *same* seam as every
+      // other prompt, so the queue still wins: a message typed while the guard was deciding
+      // steers the turn instead of the re-ask, exactly as it would have without the guard.
+      const pendingReask = reaskPrompt;
+      reaskPrompt = null;
+      const userInput = await nextPrompt({
+        drainAll: typeof tui?.drainAll === 'function' ? () => tui.drainAll() : null,
+        dequeue: () => tui?.dequeue(),
+        // The keyboard is the *third* source of a prompt: the queue is drained first, and
+        // while `work:on` the self-drive (app/work-drive.js) hands over the next task.md
+        // item, so the session keeps walking the checklist in its own conversation instead
+        // of waiting for a keystroke. A typed message still wins, which is what makes live
+        // steering work.
+        ask: () => pendingReask ?? askForPrompt({ drive, cli, tui, exec }),
+      });
 
     if (isExitInput(userInput)) {
       log('Exiting...');
@@ -376,6 +417,37 @@ export async function runSessionLoop({
       const spent = maxTurns > 0 && turnsTaken >= maxTurns;
       commit('turn');
       if (spent) return 'turns';
+
+      // The work-mode loop guard (app/loop-guard.js): while `work:on` and `task.md` still
+      // has unchecked items, a turn that stopped without saying it needs the user is not
+      // the end of the work — it is a turn that stopped early. The model is re-asked once
+      // (bounded, like the approach rule) before the session returns to the keyboard.
+      // The counter resets whenever the set of pending items changes, so real progress
+      // earns a fresh budget instead of one shared across the whole run.
+      const items = readChecklist();
+      const signature = JSON.stringify(pendingItems(items).map((entry) => entry.text));
+      if (signature !== loopSignature) {
+        loopSignature = signature;
+        loopReasks = 0;
+      }
+      if (needsReask({
+        work: mode?.work === true,
+        items,
+        reply: lastReplyText(manager),
+        reasks: loopReasks,
+        max: loopReaskMax,
+      })) {
+        loopReasks += 1;
+        reaskPrompt = formatReaskPrompt(items);
+        log(`[Work] ${LOOP_REASK_NOTICE}`);
+        continue;
+      }
+      // The bound is spent and the list is still open: the guard was enforced, but a
+      // session must never stall on a model that will not answer, so it says so once and
+      // hands the keyboard back.
+      if (mode?.work === true && pendingItems(items).length > 0 && loopReasks >= loopReaskMax) {
+        log(`[Work] ${LOOP_REASK_EXHAUSTED_NOTICE}`);
+      }
     } catch (error) {
       if (isAbortError(error)) {
         log('\n[Info] Task was aborted.');

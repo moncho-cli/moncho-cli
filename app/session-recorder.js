@@ -12,6 +12,7 @@ import {
 import { writeConversationLog } from '../utils/conversation-log-store.js';
 import { getSessionTaskContent, getSessionPlanContent } from '../utils/host.js';
 import { runningVersion } from '../utils/session-version.js';
+import { maskChunks } from '../utils/secret-mask.js';
 
 /**
  * Keeps the conversation being had on disk (task.md item 3).
@@ -143,6 +144,17 @@ export function createSessionRecorder({
       const taskContent = getSessionTaskContent();
       const planContent = getSessionPlanContent();
 
+      // Nothing secret is persisted (utils/secret-mask.js#maskChunks). The tool boundary
+      // already masked every tool result before it became a chunk, but the window also
+      // holds the two sources that never pass it — the user's own message and the
+      // assistant's reply — so the file would otherwise keep a pasted key in the clear
+      // (docs/context/secret-masking). Masking here, once, covers the record and the
+      // history alike; the *live* window is untouched, because `maskChunks()` copies
+      // only the entries whose content really changed.
+      const stored = maskChunks(chunks);
+      // The journal is a *different* list (the uncompacted history), so it is masked on its
+      // own: reusing `stored` here would silently swap the history for the window.
+      const journal = maskChunks(Array.isArray(extra.journal) ? extra.journal : chunks);
       const record = writeSession(
         serializeSession({
           id: sessionId_,
@@ -154,7 +166,7 @@ export function createSessionRecorder({
           skin,
           cwd,
           monchoVersion: version_,
-          chunks,
+          chunks: stored,
           // The append time of each chunk, index-aligned with them and never on a
           // chunk: the chunks are sent to the provider verbatim (utils/chunk-stamps.js,
           // docs/interface/session-stamps). Absent for a caller that only knows the window.
@@ -183,7 +195,7 @@ export function createSessionRecorder({
         updatedAt: at,
         model,
         cwd,
-        chunks: Array.isArray(extra.journal) ? extra.journal : chunks,
+        chunks: journal,
         // The provenance of each journal chunk, index-aligned with it: the build that
         // wrote it and what it weighed (utils/chunk-meta.js, docs/runtime/chunk-provenance).
         // It travels with the journal because that is the list it describes, and the list

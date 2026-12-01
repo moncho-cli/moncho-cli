@@ -1,6 +1,7 @@
 import { getContextWindow, getSession, notifyCollapse } from '../utils/host.js';
 import { writeChunkpactionCapture } from '../utils/chunkpaction-store.js';
 import { chunkpactionEnabled } from '../config/constants.js';
+import { maskChunks } from '../utils/secret-mask.js';
 
 /**
  * Run the item collapse and persist what it replaced (`docs/context/item-collapse`,
@@ -94,7 +95,11 @@ export function runItemCollapse() {
     // answers is the one the summary will name.
     writeCapture: (run) => writeChunkpactionCapture(session.id, {
       item: run.item,
-      chunks: run.chunks,
+      // The capture is a *second* copy of chunks that also go to the session files, so it
+      // is masked on its own: the window the run slices is the live one, and a chunk the
+      // tool boundary never saw (the user's message, the reply) would otherwise be
+      // persisted here in the clear (utils/secret-mask.js#maskChunks).
+      chunks: maskChunks(run.chunks),
     }).entry,
   });
 

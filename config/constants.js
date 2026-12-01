@@ -459,6 +459,16 @@ export const TOO_MANY_TOOL_CALLS = "TOO_MANY_TOOL_CALLS";
  */
 export const APPROACH_MAX_REFUSALS = toPositiveInt(process.env.APPROACH_MAX_REFUSALS, 2);
 
+/**
+ * How many times the work-mode loop guard re-asks the model before it lets the session
+ * return to the keyboard (docs/agent/loop-guard). While `work:on` and `task.md` still has
+ * unchecked items, a turn that stopped without saying it needs the user is re-prompted —
+ * the rule is enforced, not merely instructed. It is bounded for the same reason the
+ * approach rule is: a model that never finishes the list and never says it needs the user
+ * would otherwise loop at full provider cost forever.
+ */
+export const LOOP_REASK_MAX = toPositiveInt(process.env.LOOP_REASK_MAX, 2);
+
 // ---------------------------------------------------------------------------
 // File size budget (task-backlog: "while we chose to develop with a hard limit
 // of 300 lines, this must be configurable, ......")

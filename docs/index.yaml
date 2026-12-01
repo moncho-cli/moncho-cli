@@ -36,9 +36,11 @@ specs:
   - agent/file-hint
   - agent/file-size-budget
   - agent/line-paging
+  - agent/loop-guard
   - agent/project-rules
   - agent/web-fetch
   - agent/web-search
+  - context/secret-masking
   - context/token-accounting
   - context/compaction
   - context/context-size

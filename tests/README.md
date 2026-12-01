@@ -180,6 +180,8 @@ Suites are named after the capability they prove, mirroring the `docs/` tree:
 | `web-search.test.js` | ValidateQuery refuses an empty query and trims a real one; resolveProvider defaults to duckduckgo and refuses an unknown name; buildSearchUrl spells the query, engine, key and count the way the provider declares (and 10 more case(s)) |
 | `working-time.test.js` | FormatDuration() spells a short, a medium and a long span; formatWorkRow() says nothing until the session has worked; createWorkingClock() counts only thinking and tool spans (and 5 more case(s)) |
 | `tests-index.test.js` | Every suite in tests/ is listed in the tests index; every suite the index names really exists; no row is merged into another by a doubled pipe (and 2 more case(s)) |
+| `loop-guard.test.js` | The work-mode loop guard: a pending item under the lock forces a re-ask rather than returning to the user, the `[NEEDS_USER]` marker is the one way a reply states a need, a missing or finished checklist enforces nothing, the re-ask is bounded and resets as the pending set changes, and the prompt itself says nothing about it — the marker is taught where the condition holds. |
+| `secret-mask.test.js` | Deterministic secret masking (`docs/context/secret-masking`): the mask is a function of the value rather than a counter, so it is stable and idempotent; the four layers (provider prefixes, registered values, the keyword+operator+entropy rule, the entropy fallback); the hex layer off by default; the allowlist and the confident-match override; and the outbound pass that leaves protocol fields alone. |
 
 The rows above follow the capability order of the `docs/` tree for the suites that
 predate this note; suites that landed later are appended in alphabetical order, so a row

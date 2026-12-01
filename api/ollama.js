@@ -1,5 +1,6 @@
 import { BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, THINKING_FILE as THINKING_TARGET, FILE_LINE_LIMIT, USER_AGENT, maintainerMode } from '../config/constants.js';
 import { logEvent } from '../utils/logger.js';
+import { maskMessages, maskSecrets } from '../utils/secret-mask.js';
 import { resolveProjectPath } from '../utils/path-safety.js';
 import { recordProviderFailure } from './provider-diagnostics.js';
 import { normalizeResponse } from './provider-response.js';
@@ -130,7 +131,10 @@ function captureThinking(thinking) {
   const text = typeof thinking === 'string' ? thinking : '';
   if (!text) return;
   try {
-    fs.writeFileSync(THINKING_FILE, text, 'utf-8');
+    // The capture is a file on disk, so it gets the same treatment as the session files:
+    // reasoning can quote a credential it just read, and a local trace is still a local
+    // copy (utils/secret-mask.js#maskSecrets).
+    fs.writeFileSync(THINKING_FILE, maskSecrets(text), 'utf-8');
   } catch (error) {
     logEvent('warn', 'provider', 'could not write the thinking capture', error);
   }
@@ -237,7 +241,11 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
     ollamaMessages.push({ role: "system", content: systemPromptCache });
   }
   
-  ollamaMessages.push(...messages);
+  // The conversation half goes out through the masker; the system prompt pushed above does
+  // not, because it is this project's own text rather than a secret source
+  // (`utils/secret-mask.js#maskMessages`). Masking here is the second line of the defence
+  // whose first line is the tool boundary (`app/tool-batch.js#modelFacingResult`).
+  ollamaMessages.push(...maskMessages(messages));
 
   const maxRetries = 3;
 
@@ -310,14 +318,22 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
         // The line buffering lives in api/stream-reader.js: a read boundary routinely cuts
         // a JSON payload in half, and splitting each read on its own threw the partial line
         // away — the dropped delta was the missing space in the prose.
+        // The reasoning deltas are appended as they arrive so the `Thinking` view is live,
+        // but a delta boundary can fall *inside* a value, so each fragment is masked for the
+        // live view and the whole trace is rewritten masked once the stream ends. That final
+        // rewrite is what catches a secret split across two deltas
+        // (utils/secret-mask.js#maskSecrets).
+        let thinkingTrace = '';
         const fullResponse = await readStream(reader, {
           onContent: (text) => process.stdout.write(text),
           onThinking: (text) => {
-            if (THINKING_FILE) fs.appendFileSync(THINKING_FILE, text, 'utf-8');
+            thinkingTrace += text;
+            if (THINKING_FILE) fs.appendFileSync(THINKING_FILE, maskSecrets(text), 'utf-8');
           },
           onDone: () => console.log("\n\n[Streaming complete]"),
         });
 
+        captureThinking(thinkingTrace);
         return fullResponse;
       }
     } catch (error) {
