@@ -355,6 +355,17 @@ export function createTuiSurface({
     get brandSize() {
       return brandBar ? brandBar.size : null;
     },
+    /**
+     * The live RAM reading the row carries (`utils/resource-stats.js`), or '' while the
+     * window is too narrow to hold it. Read-only: the gauge owns the number.
+     */
+    get ramStat() {
+      return brandBar ? brandBar.stat : '';
+    },
+    /** The whole brand row as it is painted, reading and mark together, or ''. */
+    get brandPaintedLine() {
+      return brandBar ? brandBar.paintedLine : '';
+    },
   };
 
   // The pending-message queue: queued while a request is in flight and drained by

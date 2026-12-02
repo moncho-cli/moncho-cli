@@ -61,6 +61,7 @@ export { createBrandBar } from './brand-bar.js';
 export { createFloatingOverlays } from './tui-overlays.js';
 export { createToastBar } from './tui-toast.js';
 export { formatBrand, resolveBrandSize, BRAND_NAME, BRAND_VERSION, BRAND_COLOR, BRAND_TOP, BRAND_RIGHT } from './brand.js';
+export { BRAND_SEPARATOR, formatBrandLine, resolveBrandLine } from './brand.js';
 
 /**
  * Build the TUI. Returns null when stdout is not a TTY (e.g. `./start.sh start`

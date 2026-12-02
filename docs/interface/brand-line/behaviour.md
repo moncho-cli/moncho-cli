@@ -68,6 +68,58 @@ The surface reaches the TUI as `brandBar` / `brandLine` / `brandSize`
 (`app/tui-surface.js`), and `app/tui.js` repaints the bar on every resize, then the
 notices that follow it.
 
+## The row's line: the agent's own RAM
+
+The row is **one line**, and the live reading is composed *into* it:
+
+    RAM 52M - MONCHO (v 0.45.0)
+
+The reading is the agent's **resident set**, rendered as `RAM 52M` by
+`utils/resource-stats.js#formatRamStat` and prefixed to the mark by
+`app/brand.js#formatBrandLine`, with `BRAND_SEPARATOR` (` - `) between them.
+
+**One row, one widget, one string**, and that shape is the fix for a real bug rather
+than a preference. An earlier revision painted the reading in a **second box** in the
+row's left slot, which is correct in a screen buffer and wrong on a terminal: two boxes
+on one row are two positioned updates, and the right-anchored mark's repaint took the
+left slot's cells with it, so the number never appeared. Composing the text before it
+reaches the widget makes the collision impossible — there is nothing to collide with,
+because there is only one thing on the row. The cost is **one colour**: the reading is
+painted in the brand's own, because giving it a dimmer token would need an inline
+`{colour-fg}` tag, and blessed counts a tag's own bytes towards the cell width (the
+quirk documented on `BRAND_COLOR`) — which would clip the version instead.
+
+**It is the process, not the machine**, and that is the whole reason the reading is
+worth showing. The container is started with **no `--memory` limit**
+(`bin/lib/container.sh` sets none), so `memory.max` reads `max` and the cgroup is
+unbounded: `os.totalmem()` and `os.freemem()` answer with the **host's** memory —
+55 GB on the machine this was measured on — under the agent's name. A row reading
+"23G free" would be a statement about the user's laptop wearing the agent's name,
+which is exactly the kind of number a reader trusts and should not.
+`process.memoryUsage().rss` has no such problem: it needs no `/proc`, no cgroup-version
+check, and answers the same way on the macOS host `./start.sh` runs on.
+
+The reading is a **slow tick**, not a per-frame one: memory does not move like a clock,
+so `createRamGauge()` samples every 5 seconds (`RAM_TICK_MS`), arms on the first
+listener, disarms when the last one goes, and `unref`s its timer so a live read-out can
+never be the thing that keeps the process alive. Like the working-time counter and
+unlike the call pulse, it is **display only** — never a chunk, never sent to the
+provider, never stored in a session file — so it cannot touch the request bytes or the
+prompt cache.
+
+**The mark has priority on the row.** `resolveBrandLine()` tries three things in order:
+the whole line, then the mark alone, and only then nothing. So a window too narrow for
+both loses the *live number* and keeps the *version*, never the other way round, and a
+window too narrow even for the mark gives the row back to the conversation whole.
+
+An empty reading is the mark alone: `formatBrandLine()` never emits a separator with
+nothing on its left, so the row cannot read ` - MONCHO (v 0.45.0)`.
+
+The surface reaches the TUI as `brandBar` / `brandLine` / `brandSize` / `ramStat`
+(`app/tui-surface.js`), and `app/tui.js` repaints the bar on every resize, then the
+notices that follow it. The gauge is built and subscribed in `app/tui-overlays.js`,
+which owns the row's three occupants, and it is closed before the bar it paints into.
+
 ## See also
 
 - Implementation: `app/brand.js` (the pure line), `app/brand-bar.js` (the screen

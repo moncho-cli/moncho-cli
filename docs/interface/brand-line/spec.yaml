@@ -20,16 +20,30 @@ summary: >
   back on the top edge. The colour is applied as the box's style.fg rather than an
   inline tag, because blessed counts a tag's own bytes towards the cell width and
   would clip the version. The notice overlay anchors itself under the mark so a
-  notice never covers it.
+   notice never covers it. The row is one line, and the agent's own RAM reading
+   (utils/resource-stats.js) is **composed into it** rather than painted beside it: the
+   line reads "RAM 52M - MONCHO (v 0.45.0)". One row, one widget, one string -- an
+   earlier revision put the reading in a second box in the row's left slot, and it did
+   not survive a real terminal, because two boxes on one row are two positioned updates
+   and the right-anchored mark's repaint took the left slot's cells with it. The
+   reading is the process's resident set, never the machine's -- the container sets no
+   `--memory` limit, so os.totalmem() would report the host's memory under the agent's
+   name. It is a slow 5-second tick and display only, and the mark keeps priority:
+   resolveBrandLine() tries the whole line, then the mark alone, and only then nothing,
+   so a window too narrow for both loses the live number rather than the version.
 code:
   - path: app/brand.js
-    symbols: [formatBrand, resolveBrandSize, BRAND_NAME, BRAND_VERSION, BRAND_COLOR, BRAND_TOP, BRAND_RIGHT]
+    symbols: [formatBrand, formatBrandLine, resolveBrandLine, resolveBrandSize, BRAND_NAME, BRAND_VERSION, BRAND_COLOR, BRAND_TOP, BRAND_RIGHT, BRAND_SEPARATOR]
   - path: app/brand-bar.js
     symbols: [createBrandBar]
+  - path: utils/resource-stats.js
+    symbols: [RAM_LABEL, RAM_TICK_MS, formatBytes, formatRamStat, readRss, createRamGauge]
+  - path: app/tui-overlays.js
+    symbols: [createFloatingOverlays]
   - path: app/tui-layout.js
     symbols: [createLayout, setBrandRows, BRAND_BAND_ROWS]
   - path: app/tui.js
-    symbols: [createTui, createBrandBar, formatBrand, resolveBrandSize]
+    symbols: [createTui, createBrandBar, formatBrand, formatBrandLine, resolveBrandLine, resolveBrandSize]
   - path: app/tui-surface.js
     symbols: [createTuiSurface]
 tests:
@@ -40,6 +54,13 @@ tests:
       - "createBrandBar() paints one row, displaces it, and gives it back"
       - "a pty puts the brand line on row 0 and starts the conversation below it"
       - "the brand line follows a resize and is hidden when the window cannot hold it"
+      - "formatBytes() reads a byte count as the one short label the row can hold"
+      - "formatRamStat() labels the reading, and the reader answers with the process rss"
+      - "resolveBrandLine() composes the reading and the mark, and gives the mark priority"
+      - "formatBrandLine() prefixes the reading, and never a separator between a fact and nothing"
+      - "createBrandBar() paints one row carrying the reading and the mark together"
+      - "createRamGauge() samples on its own slow tick, and stops when nothing listens"
+      - "a pty puts the RAM reading on row 0, in the same line as the mark"
   - path: tests/tui.test.js
     cases:
       - "a pty gets the three-region TUI (transcript, status bar, input box)"

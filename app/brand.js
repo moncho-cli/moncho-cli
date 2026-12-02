@@ -19,8 +19,27 @@ import pkg from '../package.json' with { type: 'json' };
  *
  * So: **no image** (the author's decision: show the real thing or show nothing), and
  * a line of text instead, which is what a character-cell front end renders
- * *faithfully*. It is `MONCHO (v <version>)` — the version being the one
- * `package.json` declares, so there is a single source of truth.
+ * *faithfully*.
+ *
+ * ## One line, and the stat is part of it
+ *
+ * The line is `MONCHO (v <version>)` — the version being the one `package.json`
+ * declares, so there is a single source of truth. A live reading may be prefixed to it:
+ *
+ *     RAM 52M - MONCHO (v 0.45.0)
+ *
+ * The reading and the mark are **one string in one widget**, deliberately. An earlier
+ * revision painted the stat in a second box in the row's left slot, and it did not
+ * survive a real terminal: two boxes on one row are two positioned updates, and the
+ * right-anchored mark's repaint took the left slot's cells with it. Composing the text
+ * first makes that impossible — there is nothing to collide with, because there is only
+ * one thing on the row.
+ *
+ * A consequence worth stating: with one box there is **one colour**, so the stat is
+ * painted in the brand's own. Giving it a dimmer token would mean an inline
+ * `{colour-fg}` tag, and blessed counts a tag's own bytes towards the cell width — the
+ * quirk documented on `BRAND_COLOR` below — which would clip the version off the end.
+ * A single colour is the price of the line being whole.
  *
  * Pure and terminal-free: no `fs`, no screen, so the formatting and the fit rule are
  * unit tested without a pty.
@@ -60,12 +79,33 @@ export const BRAND_TOP = 0;
 export const BRAND_RIGHT = 1;
 
 /**
- * The line itself: `MONCHO (v 1.0.0)`. A blank or missing version falls back to the
+ * What separates the live reading from the mark: `RAM 52M` ` - ` `MONCHO (v 0.45.0)`.
+ *
+ * Spaces on both sides on purpose — the two are different facts and the dash should
+ * read as a separator, not as part of either one.
+ */
+export const BRAND_SEPARATOR = ' - ';
+
+/**
+ * The mark alone: `MONCHO (v 1.0.0)`. A blank or missing version falls back to the
  * declared one rather than painting `MONCHO (v )`.
  */
 export function formatBrand(version = BRAND_VERSION) {
   const value = String(version ?? '').trim() || BRAND_VERSION;
   return `${BRAND_NAME} (v ${value})`;
+}
+
+/**
+ * The whole line: the live reading prefixed to the mark, or the mark alone when there
+ * is no reading.
+ *
+ * A blank or whitespace-only stat is the same as none — the row must never read
+ * ` - MONCHO (v 1.0.0)`, which would be a separator between a fact and nothing.
+ */
+export function formatBrandLine({ version = BRAND_VERSION, stat = '' } = {}) {
+  const mark = formatBrand(version);
+  const reading = String(stat ?? '').trim();
+  return reading ? `${reading}${BRAND_SEPARATOR}${mark}` : mark;
 }
 
 /**
@@ -86,4 +126,33 @@ export function resolveBrandSize({ width = 0, height = 0, line = '' } = {}) {
   if (columns < text.length) return null;
   if (rows < 1) return null;
   return { cols: text.length, rows: 1 };
+}
+
+/**
+ * What row 0 should actually paint: the full line, the mark alone, or nothing.
+ *
+ * **The mark has priority.** The reading is a convenience; the version is what the row
+ * exists to state, so a window too narrow for both drops the reading and keeps the
+ * version — never the other way round. Three outcomes, in the order they are tried:
+ *
+ *  1. `RAM 52M - MONCHO (v 0.45.0)` — the room is there for both;
+ *  2. `MONCHO (v 0.45.0)` — the room is there for the mark, not the reading;
+ *  3. `null` — not even the mark fits, so the row goes back to the conversation.
+ *
+ * Each candidate is measured by `resolveBrandSize()`, so "it fits whole or it is not
+ * painted" stays one rule in one place rather than being restated here.
+ *
+ * @returns {{text: string, cols: number, rows: number, stat: boolean}|null}
+ */
+export function resolveBrandLine({ width = 0, height = 0, version = BRAND_VERSION, stat = '' } = {}) {
+  const reading = String(stat ?? '').trim();
+  const full = formatBrandLine({ version, stat: reading });
+  const fullSize = resolveBrandSize({ width, height, line: full });
+  if (fullSize) return { ...fullSize, text: full, stat: Boolean(reading) };
+
+  const mark = formatBrand(version);
+  const markSize = resolveBrandSize({ width, height, line: mark });
+  if (markSize) return { ...markSize, text: mark, stat: false };
+
+  return null;
 }

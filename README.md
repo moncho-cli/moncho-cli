@@ -25,6 +25,10 @@ and it talks to any OpenAI-compatible provider or to Ollama.
   sub-chat and applies it on your say-so. Colour never reaches the model.
 - **Nothing leaves the machine but the model calls.** No telemetry, no analytics.
 
+## What it looks like
+
+![Moncho](moncho.webp)
+
 ## Install
 
 ```bash
