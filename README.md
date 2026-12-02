@@ -3,26 +3,24 @@
 # Moncho
 
 A terminal coding agent that runs itself in a container: it reads, patches, searches
-and runs commands, then shows you what it did. Its state never touches your repository,
-and it talks to any OpenAI-compatible provider or to Ollama.
+and runs commands, then shows you what it did. **Docker keeps it off your machine;
+Moncho keeps it on the rails** — the container is the fence, and inside it every tool
+is bounded by what it may reach and how. Its state never touches your repository, and
+it talks to any OpenAI-compatible provider or to Ollama.
 
-- **A sandbox, not a shell.** `run_bash` takes one allow-listed command and no shell
-  metacharacters; every file tool refuses to leave the project root.
-- **Verified writes.** `edit_file` replaces literal text — no diff headers, no line
-  counts to get wrong — and reads the file back byte-for-byte before reporting success.
-  A diff you pasted is applied verbatim.
-- **Sessions that stay cheap.** The request prefix never changes between calls, so the
-  prompt cache is hit on every turn after the first: **98.8% cached** across 201
-  requests in a real half-hour session. [The numbers](#what-it-costs).
+- **It contains itself.** One allow-listed command at a time, and never code from its
+  arguments — `node -e`, `python3 -c`, `find -exec` and `xargs` are refused; file tools
+  cannot leave the project root; state lives in a named volume, not your checkout.
+- **Writes are verified.** `edit_file` replaces literal text and reads the file back
+  byte-for-byte before reporting success; a diff you pasted is applied verbatim.
+- **Long sessions stay cheap.** A stable request prefix means the prompt cache is hit on
+  every turn after the first: **98.8% cached** over 201 requests in a half-hour session.
+  [The numbers](#what-it-costs).
 - **A context budget it manages.** Usage is estimated per call, compaction is announced
   before it runs, and the tail of the conversation stays verbatim.
-- **Tools with an intent.** Every call carries a short phrase saying why, shown next to
-  the result and kept in the context.
-- **Three intent modes.** `chat` reads only, `design` also writes the tracking files,
+- **Every call says why.** Each call carries an `intent` shown beside its result, and
+  three modes scope what it reaches: `chat` reads, `design` writes the tracking pair,
   `work` is unrestricted. `Tab` walks the ring.
-- **Skins, per project.** `/skins` saves a palette and a few presentation details as
-  JSON under `agent/skins/`; `/skins prompt <words>` describes a new one in a modal
-  sub-chat and applies it on your say-so. Colour never reaches the model.
 - **Nothing leaves the machine but the model calls.** No telemetry, no analytics.
 
 ## What it looks like

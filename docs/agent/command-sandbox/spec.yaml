@@ -17,13 +17,19 @@ summary: >
   JSON. Both resolve cwd through the project path sandbox. The palette itself is
   a default rather than a constant: RUN_BASH_ALLOWED names its binaries, and a
   value that parses to nothing is treated as unset, so a typo can never answer
-  "no commands at all". It is a capability boundary and explicitly not a security
-  one — the fence is the container and the mount set (agent/host-fence).
+  "no commands at all". An argument-level rule refuses the spellings that would
+  hand a palette binary code to run (ARG_LAUNCH_REFUSED, utils/command-args.js),
+  closing the inline-eval, find -exec, xargs and env-command doors without
+  turning the palette into a fence. It is a capability boundary and explicitly
+  not a security one — the fence is the container and the mount set
+  (agent/host-fence).
 code:
   - path: tools/run_bash.js
     symbols: [CommandError, tokenizeCommand, validateCommand, displayCwd, shownRange, definition, execute]
   - path: utils/command-palette.js
     symbols: [resolveCommandPalette, paletteIsConfigured]
+  - path: utils/command-args.js
+    symbols: [argLaunchRefusal]
   - path: utils/command-runner.js
     symbols: [DEFAULT_MAX_BUFFER, KILL_GRACE_MS, childEnvironment, runCommand]
   - path: utils/command-output.js
@@ -43,6 +49,8 @@ tests:
       - run_bash rejects a binary the configured palette omits and accepts one it adds
       - run_bash rejects shell metacharacters and non-approved binaries
       - run_bash keeps quoted glob patterns usable
+      - run_bash refuses a palette binary asked to execute its arguments
+      - run_bash keeps the non-executing uses of those same binaries
       - run_bash executes an approved command and reports failures structurally
       - run_npm validates subcommands, shell metacharacters and global installs
       - run_npm reports a structured failure for an unknown package

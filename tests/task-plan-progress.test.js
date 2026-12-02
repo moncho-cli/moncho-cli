@@ -283,3 +283,65 @@ test('completing an item still moves the plan on to the next one', async () => {
   assert.deepEqual(parsePlanSteps(read('implementation_plan.md')).map((s) => s.text), ['first step of two']);
   assert.equal(parseTaskItems(read('task.md')).filter((item) => item.done).length, 1);
 });
+
+/** A plan whose steps are still pending, carrying one human remark in `## Notes`. */
+const NOTED_PLAN = [
+  '# item one', '', 'status: in progress', '', '## Steps', '',
+  '- [ ] write the module', '- [ ] wire the tool', '',
+  '## Notes', '', '- a human remark that must survive', '',
+].join('\n');
+const HUMAN_NOTE = 'a human remark that must survive';
+
+test('the plan notes survive every action that rewrites the plan', async () => {
+  // The contract is stated once and was violated: `## Notes` is the one part of either file
+  // the harness does not own, and it "survives every rewrite"
+  // (docs/agent/task-tracking). Both writers replaced the notes with whatever the call
+  // carried — an absent `notes` argument meant *no* notes — so a reset silently dropped the
+  // remark exactly when the next item began.
+  for (const [action, args] of [
+    ['complete', { action: 'complete', item: 'item one', steps: ['a step'] }],
+    ['start', { action: 'start', item: 'item two', steps: ['a step'] }],
+    ['status', { action: 'status', status: 'in progress' }],
+  ]) {
+    seed({ plan: NOTED_PLAN });
+    const result = JSON.parse(await updateTaskExecute({ ...args, intent: `rewrite the plan (${action})` }));
+    assert.equal(result.status, 'success', action);
+    assert.ok(read('implementation_plan.md').includes(HUMAN_NOTE), `${action} kept the human note`);
+  }
+});
+
+test('an extra note is appended to the plan, never substituted for what it carried', async () => {
+  // `notes` is documented as *extra* notes, so a call that supplies one adds to the plan
+  // rather than replacing the remark already there.
+  seed({ plan: NOTED_PLAN });
+  await updateTaskExecute({
+    action: 'start',
+    item: 'item two',
+    steps: ['a step'],
+    notes: ['an added note'],
+    intent: 'add a note'
+  });
+
+  const plan = read('implementation_plan.md');
+  assert.ok(plan.includes(HUMAN_NOTE), 'the note already on the plan survives');
+  assert.ok(plan.includes('an added note'), 'and the extra note is there too');
+});
+
+test('a status edit touches the checklist only, leaving the plan in flight alone', async () => {
+  // `status` is a metadata edit of task.md. Rewriting the plan there reset the steps of an
+  // item still in flight, so the one action that means "change a label" was the one that
+  // destroyed the most.
+  seed({ plan: NOTED_PLAN });
+  const before = read('implementation_plan.md');
+
+  const result = JSON.parse(await updateTaskExecute({
+    action: 'status',
+    status: 'in progress: item one',
+    intent: 'relabel the checklist'
+  }));
+
+  assert.equal(result.status, 'success');
+  assert.equal(result.planWritten, false, 'the plan is not written at all');
+  assert.equal(read('implementation_plan.md'), before, 'the plan is byte-for-byte untouched');
+  assert.ok(read('task.md').includes('status: in progress: item one'));
+});

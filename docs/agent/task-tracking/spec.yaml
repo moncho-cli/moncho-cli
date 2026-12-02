@@ -107,3 +107,6 @@ tests:
       - update_task list reports the plan progress
       - an unknown action is still refused, and renderPlan stays exported here
       - completing an item still moves the plan on to the next one
+      - the plan notes survive every action that rewrites the plan
+      - an extra note is appended to the plan, never substituted for what it carried
+      - a status edit touches the checklist only, leaving the plan in flight alone

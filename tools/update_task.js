@@ -198,13 +198,29 @@ const { definition, execute } = defineTool({
       notes: extractNotes(taskContent),
     }));
 
+    // The plan belongs to the item in flight, so only the two actions that move that item
+    // on rewrite it. `status` is a metadata edit of the checklist alone
+    // (docs/agent/task-tracking): rewriting the plan there reset a plan the item still
+    // needed and wiped the notes the contract says survive every rewrite.
     const planTarget = nextItem || completed;
-    const planWrite = writePlanContent(renderPlanFile({
-      item: planTarget,
-      status: newStatus || 'in progress',
-      steps: Array.isArray(args.steps) ? args.steps : [],
-      notes: Array.isArray(args.notes) ? args.notes : []
-    }));
+    const writesPlan = action === 'complete' || action === 'start';
+    // The plan's `## Notes` are **kept and added to**, never replaced: a human remark is the
+    // one part of either file the harness does not own, and dropping it on a reset lost the
+    // note exactly when the next item began (docs/agent/task-tracking). `args.notes` is
+    // documented as *extra* notes, so it appends to what the plan already carries.
+    const planWrite = writesPlan
+      ? writePlanContent(renderPlanFile({
+          item: planTarget,
+          // The plan's status is about **the plan**: `in progress` while its steps remain,
+          // `done` once they are all ticked (`utils/tracking-step.js` maintains the same
+          // line). It never carries `in progress: <item>` — the title already names the item
+          // and `task.md` already carries its state, so repeating it here is a layer up and
+          // says nothing about the plan (docs/agent/task-tracking).
+          status: 'in progress',
+          steps: Array.isArray(args.steps) ? args.steps : [],
+          notes: [...extractNotes(readPlanContent()), ...(Array.isArray(args.notes) ? args.notes : [])]
+        }))
+      : null;
 
     // A completed item is one of the two moments the model-call pulse starts again
     // from 0 (docs/context/call-pulse): the counter follows the work, not the

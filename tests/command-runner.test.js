@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { runCommand, childEnvironment, KILL_GRACE_MS } from '../utils/command-runner.js';
 import { execute as runBashExecute } from '../tools/run_bash.js';
@@ -26,6 +29,16 @@ const READ_STDIN = 'process.stdin.on("end", () => process.exit(7)); process.stdi
 
 // A child that outlives any sensible assertion: the one a cancel must kill.
 const IDLE_FOREVER = 'setTimeout(() => {}, 60000);';
+
+// The same idle child, as a **script file named by path**. The cases below that call
+// `runCommand` directly are testing the runner, which has no palette, so they pass `-e` as
+// they always did. The one that goes through `run_bash` cannot: the palette refuses inline
+// evaluation (utils/command-args.js), and a named script is exactly the spelling the rule
+// leaves available — so the fixture is a file, and the case proves cancellation rather than
+// re-proving the argument rule.
+const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moncho-runner-test-'));
+const IDLE_SCRIPT = path.join(fixtureDir, 'idle.js');
+fs.writeFileSync(IDLE_SCRIPT, IDLE_FOREVER, 'utf-8');
 
 test('the runner is asynchronous so the event loop keeps turning while a child runs', async () => {
   const ticks = [];
@@ -103,7 +116,7 @@ test('a child over the buffer cap is stopped rather than grown without limit', a
 
 test('run_bash answers CANCELLED when the task it belongs to is cancelled', async () => {
   const controller = new AbortController();
-  const call = runBashExecute({ command: 'node -e "setTimeout(() => {}, 60000)"', intent: 'idle' }, { signal: controller.signal });
+  const call = runBashExecute({ command: `node ${IDLE_SCRIPT}`, intent: 'idle' }, { signal: controller.signal });
   setTimeout(() => controller.abort(), 80);
   const parsed = JSON.parse(await call);
 

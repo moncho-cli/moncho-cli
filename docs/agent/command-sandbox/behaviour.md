@@ -13,6 +13,9 @@ results are reported.
   quoted glob patterns usable (`ls "tests/**/*.test.js"`).
 - **Only the first token is checked** against the allow-list. A binary outside it
   is `COMMAND_NOT_ALLOWED`; the approved list is echoed in the message.
+- **A binary is never handed code to run.** An argument that would make a palette member
+  execute what it is given — `node -e`, `python3 -c`, `find -exec`, `xargs`, `env CMD` —
+  is `ARG_LAUNCH_REFUSED`; see the section below.
 - Quoting is honoured by the tokeniser (single and double); an unterminated quote
   is `UNBALANCED_QUOTE`, and an empty command is `EMPTY_COMMAND`.
 - `cwd` is resolved through the same path sandbox as every other file operation,
@@ -49,6 +52,44 @@ A knob that is set is part of *how a measurement was made*, not only what it mea
 anything that records a run's configuration should record this one too, so a run made
 under a widened palette is comparable with another only when both used the same one. The
 agent neither reads nor writes such a record — it only reports which palette it resolved.
+
+## A binary is never asked to execute its arguments
+
+The allow-list checks the **first token**, so it bounds which binary runs and says nothing
+about what that binary is asked to do. Several palette members execute what they are
+handed — `node -e`, `python3 -c`, `find -exec`, `xargs`, `env CMD` — which is the difference
+between "the model may run `node`" and "the model may run anything at all, spelled
+`node -e`". Quoting does not close it: a quoted body is stripped before the metacharacter
+scan, so `node -e "…"` scans clean and the interpreter *is* the shell.
+
+So the rule is checked on the **arguments**, after the first-token check, and refuses with
+`ARG_LAUNCH_REFUSED` (`utils/command-args.js#argLaunchRefusal`). It is a small explicit
+table rather than a heuristic, because a heuristic here would either miss spellings or
+refuse legitimate work:
+
+- the **inline-evaluation flags**, matched as the flag, as `--flag=value`, or as an
+  attached short value (`-e'code'`) — `node`/`nodejs` `-e`, `--eval`, `-p`, `--print`;
+  `python`/`python3` `-c`; `perl`, `ruby`, `php`, `deno`, `bun`;
+- the binaries whose **whole purpose** is to run a command given in their arguments
+  (`xargs`), which have no non-executing use to preserve;
+- `find`'s primaries that run a command or write a file behind the file tools' back
+  (`-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint`, `-fprintf`, `-fls`);
+- `env`'s **command form**, so `env` alone and `env NAME=value` stay available while
+  `env NAME=value CMD` does not.
+
+What stays available is what the palette is for: `node --check`, `node --test`, a script
+named by path, `python3 -m pytest`, `find` as a locator, `env` for reading. The rule
+refuses the flag form, never the binary — which is why `node` and `find` remain palette
+members rather than being dropped.
+
+**What this does not cover, stated so nobody reads it as a fence.** A palette binary that
+is itself an interpreter can still be talked into running code: `git config core.pager
+'!…'`, `awk 'BEGIN{system("…")}'`, and `sed`'s own `e` command all execute, and closing
+them means refusing those binaries outright rather than their arguments — which is a
+different decision, not a bigger table. `node -r`/`--require` is deliberately allowed for
+the same reason: it names a **file path**, which the palette already permits through
+`node script.js`. The rule is therefore a *capability* rule like the palette itself, not a
+security boundary: the fence is the container and the mount set (`docs/agent/host-fence`).
 
 ## A command can never freeze the UI
 
@@ -135,8 +176,8 @@ failing output is still readable end-first.
 ## See also
 
 - Implementation: `tools/run_bash.js`, `tools/run_npm.js`, `utils/command-runner.js`,
-  `utils/command-output.js`, `config/constants.js`
+  `utils/command-output.js`, `utils/command-args.js`, `config/constants.js`
 - Where the rest of a windowed output goes: `docs/agent/command-capture`
 - How a tool receives the signal that kills its child: `docs/agent/tool-call-contract`
 - Proof: `tests/harness-tools.test.js`, `tests/command-output-window.test.js`,
-  `tests/command-runner.test.js`
+  `tests/command-runner.test.js`, `tests/command-sandbox.test.js`

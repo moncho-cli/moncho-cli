@@ -1,4 +1,5 @@
 import { COMMAND_PALETTE } from '../config/constants.js';
+import { argLaunchRefusal } from '../utils/command-args.js';
 import { runCommand } from '../utils/command-runner.js';
 import { defineTool } from '../utils/tool-schema.js';
 import {
@@ -119,6 +120,12 @@ export function validateCommand(command, allowList = COMMAND_PALETTE) {
       `Command '${binary}' is not in the approved list. Approved: ${allowList.join(', ')}.`
     );
   }
+  // The first token bounds *which* binary runs; this bounds what it is asked to do with
+  // its arguments. Without it the palette's own members are the way out: `node -e "…"`
+  // scans clean (the quoted body is stripped above), tokenises to an approved binary, and
+  // hands a Turing-complete interpreter the code it was given (utils/command-args.js).
+  const launch = argLaunchRefusal(argv);
+  if (launch) throw new CommandError('ARG_LAUNCH_REFUSED', launch);
   return argv;
 }
 
@@ -131,7 +138,7 @@ export function displayCwd(cwd) {
 const { definition, execute } = defineTool({
   name: 'run_bash',
   description:
-    'Execute a single allow-listed command (no shell: pipes, chaining and redirection are rejected). A successful command answers a YAML header, a "---" delimiter and then the stdout; use "head" or "tail" to window that stdout instead of piping it.',
+    'Execute a single allow-listed command (no shell: pipes, chaining and redirection are rejected). The binary runs on the arguments it is given and never on code inside them, so inline evaluation (node -e, python3 -c), find -exec and xargs are refused. A successful command answers a YAML header, a "---" delimiter and then the stdout; use "head" or "tail" to window that stdout instead of piping it.',
   parameters: {
     properties: {
       command: {

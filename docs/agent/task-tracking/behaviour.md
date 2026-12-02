@@ -91,7 +91,12 @@ status: <pending | in progress: <item> | done | failed>
   `failed` is not a synonym for `done`: it records an item — or a plan — the host
   **abandoned** when the model-call pulse crossed its failure limit (`docs/agent/drift-gate`),
   so a reader can never count given-up work as finished.
-- `## Notes` is the one place a human remark belongs, and it survives every rewrite.
+- `## Notes` is the one place a human remark belongs, and it survives every rewrite. The
+  rule is carried by the writer, not by the caller: an action that re-renders a file reads
+  the notes already on it and passes them back, and a call's own `notes` argument is
+  **appended** to them rather than substituted. A writer that took the argument at face
+  value would drop the remark on every call that did not repeat it — which is every call —
+  so an absent argument must mean "change nothing", never "no notes".
 
 - An entry is **one line**, so a long one that a human (or the model) wrapped across
   several lines is folded back into a single entry: an indented continuation line that
@@ -116,16 +121,19 @@ the **item it is the plan for**, because a plan is the plan for one item.
 
 ### The model is shown the template, not a description of it
 
-The skeleton above is a contract, so it is also **taught**: `trackingTemplate(kind)` renders
-it with placeholders, and that exact text is quoted in the two places the model really reads:
+The skeleton above is a contract, and the model is shown it **verbatim in one place** —
+`trackingTemplate(kind)` renders it with placeholders, and that exact text is quoted in the
+**`update_task` description**, the schema the provider is offered on every call, so the shape
+travels with the tool that enforces it.
 
-- the **system prompt** (`prompt.md`), next to the tracking protocol, so a model knows what a
-  well-formed file looks like before it writes one;
-- the **`update_task` description** — the schema the provider is offered — so the shape
-  travels with the tool even when the prompt is not in view.
-
-The three copies (renderer, prompt, tool description) cannot drift: the template case in
-`tests/tracking-format.test.js` fails when either text stops matching `trackingTemplate()`.
+The **system prompt does not quote it**. The prompt is the outermost layer of every install,
+read by a session standing in any project, and it says what the *protocol* is and how to
+**read and honour** the pair — who owns the files, that a draft is re-rendered whatever it
+looked like, that `## Notes` is the human part, that each file's `status:` is about that
+file. The shape is not a lesson the model needs there: it cannot author its way into a
+different document, because `update_task` is the only writer and the renderer normalises
+what it is given. Keeping the template out leaves one text to hold in step rather than two,
+and `tests/tracking-format.test.js` fails if the prompt starts quoting it again.
 
 **Where** the pair lives is not part of what is taught. The prompt and the tool
 .description state the rule the model has to follow — the pair belongs to the conversation,
@@ -232,7 +240,10 @@ generic pair a `work` session may call and for nothing a `design` session can re
 - `complete` — mark the selected item `[x]`, set `status:` to `in progress: <next item>`
   (or `done` when nothing is left), report the next pending item and reset the plan for
   it. Completing an already-done item is skipped with `ALREADY_DONE`, not re-applied.
-- `status` — only rewrite the `status:` line.
+- `status` — only rewrite the `status:` line. It is a metadata edit of `task.md` alone:
+  the plan belongs to the item in flight, so `status` neither rewrites it nor resets it
+  (`planWritten: false`), and only `complete` and `start` — the two actions that move that
+  item on — touch it.
 
 ## Invariants
 

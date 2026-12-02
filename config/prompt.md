@@ -219,49 +219,21 @@ When `task.md` holds a list of unchecked items:
   the conversation's own record of the work, and `update_task` writes both at the paths
   its replies name: the path it reports is the one to use.
 
-#### The exact shape of both files
+#### Reading the pair, not writing it
 
-`task.md` and `implementation_plan.md` are written by `update_task` alone, at the paths
-it reports. The harness **re-renders** whatever is written into the canonical document,
-so whatever shape a draft arrives in, the stored document is this one:
+`update_task` owns both files, and its description carries the shape they are written
+in — so **do not compose them yourself**. A draft handed to a tracking writer is
+re-rendered into the canonical document whatever it looked like, and `write_file` on
+either one is refused as tool-owned. Two consequences worth knowing before you reach
+for them:
 
-```markdown
-# Task list
-
-status: <pending | in progress: <item> | done | failed>
-
-## Items
-
-- [ ] <one item>
-- [x] <a finished item>
-
-## Notes
-
-- <an optional human note>
-```
-
-`implementation_plan.md` is the same skeleton with `## Steps`, titled with the item the
-plan is for:
-
-```markdown
-# <the item this plan is for>
-
-status: <pending | in progress: <item> | done | failed>
-
-## Steps
-
-- [ ] <one step>
-- [x] <a finished step>
-
-## Notes
-
-- <an optional human note>
-```
-
-The rules the renderer enforces: one `- [ ]`/`- [x]` entry per line **at column 0**,
-`status:` one of the three forms above, and a title — so the document always says what
-it is about and carries exactly this shape.
-`update_task` owns both files: it is the writer the loop reads them from.
+- **`## Notes` is not the harness's.** It is the one part of either file a human owns: it
+  is kept and added to on every rewrite, never replaced, so a remark written once
+  survives. Put the note that outlives the item there rather than in your reply.
+- **Each file's `status:` is about that file.** `task.md`'s names the item in flight;
+  the plan's says only whether its own steps remain (`in progress`) or are all ticked
+  (`done`) — its title already names the item, so repeating the item's state there says
+  nothing about the plan.
 
 Every write that means something is also **shown to the user** as a green `[Tracking]`
 row in the conversation, so completing an item, starting the next one, moving the

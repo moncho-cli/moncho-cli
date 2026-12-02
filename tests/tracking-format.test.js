@@ -249,10 +249,11 @@ test('a note is never folded into the item above it', () => {
 });
 
 test('the template the model is shown is the shape the renderer really writes', () => {
-  // One template, three places: the renderer, the tool description the provider is
-  // offered, and the system prompt. These cases exist because the prompt described the
-  // shape in prose only — a model could follow every sentence and still not know what a
-  // well-formed file looks like.
+  // One template, and one place it is taught: the `update_task` description — the schema the
+  // provider is offered on every call. The system prompt deliberately does **not** quote it:
+  // the shape is a rule the writer enforces and the renderer normalises, so a session cannot
+  // author its way into a different document, and a third copy would only be a third text to
+  // keep in step (docs/agent/task-tracking).
   const task = trackingTemplate('task');
   const plan = trackingTemplate('plan');
 
@@ -278,15 +279,19 @@ test('the template the model is shown is the shape the renderer really writes', 
   assert.equal(checked.status, 'in progress: item two');
   assert.deepEqual(checked.items.map((item) => item.done), [false, true]);
 
-  // Both texts the model really reads quote this template verbatim, so the three copies
-  // cannot drift apart without failing here.
-  const prompt = fs.readFileSync(new URL('../config/prompt.md', import.meta.url), 'utf-8');
-  assert.ok(prompt.includes(task), 'config/prompt.md must show the task.md template verbatim');
-  assert.ok(prompt.includes(plan), 'config/prompt.md must show the implementation_plan.md template verbatim');
-
+  // The one text the model really reads quotes this template verbatim, so the two copies
+  // cannot drift apart without failing here. The prompt is checked the other way round: it
+  // must state the protocol and how to honour the pair, and must not restate the shape.
   const description = updateTaskDefinition.function.description;
   assert.ok(description.includes(task), 'the update_task description must carry the task template');
   assert.ok(description.includes(plan), 'the update_task description must carry the plan template');
+
+  const prompt = fs.readFileSync(new URL('../config/prompt.md', import.meta.url), 'utf-8');
+  assert.ok(!prompt.includes(task), 'the shipped prompt does not duplicate the task template');
+  assert.ok(!prompt.includes(plan), 'the shipped prompt does not duplicate the plan template');
+  assert.match(prompt, /do not compose them yourself/i, 'it says who owns the pair instead');
+  assert.match(prompt, /re-rendered into the canonical document/i, 'and that a draft is normalised');
+  assert.match(prompt, /`## Notes` is not the harness's/i, 'and that the notes are the human part');
 });
 
 test('the prompt tells the agent to record a decision as it is agreed', () => {

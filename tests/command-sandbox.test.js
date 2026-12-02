@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execute as runBashExecute, validateCommand, tokenizeCommand } from '../tools/run_bash.js';
 import { validateNpmArgs, splitNpmArgs } from '../tools/run_npm.js';
 import { resolveCommandPalette, paletteIsConfigured } from '../utils/command-palette.js';
+import { argLaunchRefusal } from '../utils/command-args.js';
 import { ALLOWED_COMMANDS } from '../config/constants.js';
 
 /**
@@ -109,6 +110,56 @@ test('run_bash rejects shell metacharacters and non-approved binaries', () => {
 test('run_bash keeps quoted glob patterns usable', () => {
   assert.deepEqual(validateCommand('ls "test/**/*.test.js"'), ['ls', 'test/**/*.test.js']);
   assert.deepEqual(tokenizeCommand('grep -n "a b" file.js'), ['grep', '-n', 'a b', 'file.js']);
+});
+
+test('run_bash refuses a palette binary asked to execute its arguments', () => {
+  // The bench palette (bench/kinds/swe/templates/env.bench) is the right one to prove this
+  // against: it is the widest a run actually uses, and it is where `python3` and `env` are
+  // palette members at all. `validateCommand`'s default is the built-in list, so the
+  // palette has to be named — as in the palette cases above.
+  const benchPalette = resolveCommandPalette(
+    'python3,python,pytest,pip,git,ls,cat,grep,find,head,tail,wc,echo,pwd,mkdir,diff,sed,awk,sort,uniq,env,which,true,false',
+    ALLOWED_COMMANDS,
+  );
+
+  // The escape the first-token check cannot see: a quoted body is stripped before the
+  // metacharacter scan, so `node -e "…"` scans clean, tokenises to a binary the palette
+  // allows, and hands a Turing-complete interpreter the code it was given.
+  assert.throws(() => validateCommand('node -e "console.log(1)"'), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  assert.throws(() => validateCommand('node --eval "x"'), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  assert.throws(() => validateCommand("node -e'x'"), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  assert.throws(() => validateCommand('python3 -c "import os"', benchPalette), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  assert.throws(() => validateCommand('find . -exec ls ";"', benchPalette), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  assert.throws(() => validateCommand('find . -delete', benchPalette), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  assert.throws(() => validateCommand('env FOO=1 rm -rf build', benchPalette), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  // `xargs` is deliberately not in the bench palette — it exists only to run a command, so it
+  // was dropped rather than listed and always refused. The rule refuses it whatever a palette
+  // says, so it is proved on a palette that does list it: a widened palette cannot reopen the
+  // door, which is the property that actually matters here.
+  const withXargs = resolveCommandPalette('ls,xargs', ALLOWED_COMMANDS);
+  assert.throws(() => validateCommand('xargs rm', withXargs), (e) => e.code === 'ARG_LAUNCH_REFUSED');
+  // The table is proved directly as well as through the validator, so a refusal reason is
+  // never reachable only through a command line that happens to spell it.
+  assert.match(argLaunchRefusal(['node', '-e', 'x']), /inline program/);
+  assert.match(argLaunchRefusal(['xargs', 'rm']), /given in its arguments/);
+  assert.equal(argLaunchRefusal(['node', '--check', 'main.js']), null);
+});
+
+test('run_bash keeps the non-executing uses of those same binaries', () => {
+  // The rule refuses the flag form, not the binary: node stays in the palette for the two
+  // things it is there for, and find stays a locator. A rule that cost these would be a
+  // worse trade than the escape it closes.
+  const benchPalette = resolveCommandPalette(
+    'python3,python,pytest,pip,git,ls,cat,grep,find,head,tail,wc,echo,pwd,mkdir,diff,sed,awk,sort,uniq,env,which,true,false',
+    ALLOWED_COMMANDS,
+  );
+  assert.deepEqual(validateCommand('node --check main.js'), ['node', '--check', 'main.js']);
+  assert.deepEqual(validateCommand('node --test tests/x.test.js'), ['node', '--test', 'tests/x.test.js']);
+  assert.deepEqual(validateCommand('node main.js'), ['node', 'main.js']);
+  assert.deepEqual(validateCommand('find . -name "*.js"', benchPalette), ['find', '.', '-name', '*.js']);
+  assert.deepEqual(validateCommand('python3 -m pytest', benchPalette), ['python3', '-m', 'pytest']);
+  assert.deepEqual(validateCommand('env', benchPalette), ['env']);
+  assert.deepEqual(validateCommand('env FOO=1', benchPalette), ['env', 'FOO=1']);
 });
 
 test('run_bash executes an approved command and reports failures structurally', async () => {
