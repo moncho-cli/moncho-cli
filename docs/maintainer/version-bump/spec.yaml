@@ -14,7 +14,7 @@ summary: >
   move together through `scripts/bump-version.mjs`.
 code:
   - path: utils/version-bump.js
-    symbols: [BUMP_DISTANCES, parseSemver, bumpDistance, nextVersion, classifyChange, evaluateBump]
+    symbols: [BUMP_DISTANCES, parseSemver, bumpDistance, nextVersion, classifyChange, recommendedDistance, isPreStable, crossesStability, evaluateBump]
   - path: scripts/bump-version.mjs
     symbols: [MANIFEST, LOCKFILE, applyBump, lastReleaseTag, checkBump, gitIn]
   - path: scripts/release.mjs
@@ -25,6 +25,8 @@ tests:
       - parseSemver() accepts x.y.z with an optional prerelease, and rejects what is not a version
       - bumpDistance() names the step between two versions, including none and backwards
       - nextVersion() steps a version forward, and classifyChange() takes the largest kind named
+      - while the major is 0 a breaking change recommends a minor, so 1.0.0 is never advised
+      - crossing to 1.x is refused unless the caller declares it
       - evaluateBump() refuses no step and a step backwards, and accepts one step however many things changed
       - applyBump() rewrites the manifest and both lockfile versions together, verified
       - checkBump() compares the manifest with the last release tag instead of a remembered number

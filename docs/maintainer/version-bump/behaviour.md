@@ -41,6 +41,21 @@ takes the **largest** one named:
 An unknown kind counts as a `patch`: the rule demands *a* step, and the recommendation
 is only ever advice.
 
+## The pre-1.0 cap: `1.0.0` is a declaration, not a distance
+
+`classifyChange()` is the **semver** meaning of the kinds, and it is version-agnostic —
+`breaking` is a major there whatever this project's number is. What this project
+*recommends* is `recommendedDistance()`, which applies one rule on top: **while the major
+is `0`, a `major` recommendation is capped at `minor`**.
+
+`1.0.0` is the maintainer's stability marker, not merely where breaking changes land. On
+the `0.x` line the minor *is* the breaking axis, so a breaking change is a `minor`, and
+the tool never advises the reserved number. Crossing to `1.x` is therefore **never
+inferred** — it needs explicit input: `--major`, or an explicit `--to 1.x`.
+`scripts/bump-version.mjs#applyBump` refuses the crossing otherwise
+(`utils/version-bump.js#crossesStability`). Once the major is `1`, a breaking change is a
+major again, because there is nowhere else for it to go.
+
 ## The two files, and why they move together
 
 `package-lock.json` records the root version **twice** — the top-level `version` and

@@ -8,9 +8,12 @@ import {
   BUMP_DISTANCES,
   bumpDistance,
   classifyChange,
+  crossesStability,
   evaluateBump,
+  isPreStable,
   nextVersion,
   parseSemver,
+  recommendedDistance,
 } from '../utils/version-bump.js';
 import { applyBump, checkBump } from '../scripts/bump-version.mjs';
 
@@ -95,6 +98,51 @@ test('nextVersion() steps a version forward, and classifyChange() takes the larg
   assert.equal(classifyChange(['rename']), 'major');
   assert.equal(classifyChange([]), 'none', 'nothing reported, nothing recommended');
   assert.equal(classifyChange(['something-new']), 'patch', 'an unknown kind is the smallest step');
+});
+
+test('while the major is 0 a breaking change recommends a minor, so 1.0.0 is never advised', () => {
+  // `classifyChange()` is the version-agnostic semver meaning; `recommendedDistance()`
+  // is what this project recommends from one version.
+  assert.equal(recommendedDistance(['breaking'], '0.42.0'), 'minor', 'pre-1.0 caps the major at a minor');
+  assert.equal(recommendedDistance(['rename'], '0.1.0'), 'minor');
+  assert.equal(recommendedDistance(['feature'], '0.42.0'), 'minor', 'a feature was already a minor');
+  assert.equal(recommendedDistance(['fix'], '0.42.0'), 'patch');
+  assert.equal(recommendedDistance(['breaking'], '1.0.0'), 'major', 'past 1.0 a breaking change is a major again');
+
+  assert.equal(isPreStable('0.42.0'), true);
+  assert.equal(isPreStable('1.0.0'), false);
+  assert.equal(isPreStable('junk'), false);
+
+  // The crossing is the one move that is a declaration, not a distance.
+  assert.equal(crossesStability('0.42.0', '1.0.0'), true);
+  assert.equal(crossesStability('0.42.0', '0.43.0'), false);
+  assert.equal(crossesStability('1.0.0', '2.0.0'), false, 'already stable; no crossing');
+
+  // And the verdict for a pre-1.0 breaking change is a plain minor, never understated.
+  const verdict = evaluateBump({ from: '0.42.0', to: '0.43.0', kinds: ['breaking'] });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.recommended, 'minor');
+  assert.equal(verdict.understated, false, 'the cap means the tool never flags 1.0.0 as the better step');
+});
+
+test('crossing to 1.x is refused unless the caller declares it', () => {
+  const dir = tempProject({ version: '0.42.0' });
+  assert.throws(
+    () => applyBump({ dir, to: '1.0.0' }),
+    /declares the project stable/,
+    'the crossing is a maintainer decision, not a bump',
+  );
+  assert.equal(readJson(dir, 'package.json').version, '0.42.0', 'nothing was written');
+
+  // Declared, it goes through — and both files move together.
+  const report = applyBump({ dir, to: '1.0.0', declareStability: true });
+  assert.equal(report.to, '1.0.0');
+  assert.equal(readJson(dir, 'package.json').version, '1.0.0');
+  assert.equal(readJson(dir, 'package-lock.json').version, '1.0.0');
+
+  // A pre-1.0 move that stays on the line needs no declaration.
+  const staying = tempProject({ version: '0.42.0' });
+  assert.equal(applyBump({ dir: staying, to: '0.43.0' }).to, '0.43.0');
 });
 
 test('evaluateBump() refuses no step and a step backwards, and accepts one step however many things changed', () => {

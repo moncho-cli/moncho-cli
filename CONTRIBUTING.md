@@ -121,9 +121,11 @@ derives `v<version>` from it, and the installer fetches `archive/refs/tags/<ref>
 A session that changes behaviour and leaves the number alone makes the next release carry
 more than its tag says, so **every session that changes behaviour moves the version**.
 
-The move matches the change — a breaking change is a major, a new behaviour a minor, a
-fix, a document or a test a patch — and **one step is enough even when the session
-changed many things**. The bump marks the session, it does not measure it: three features
+The move matches the change — a new behaviour a minor, a fix, a document or a test a patch
+— and **one step is enough even when the session changed many things**. While the major is
+`0` a **breaking change is also a minor**: `1.0.0` is the stability marker, not merely where
+breaking changes land, so crossing to `1.x` is a deliberate declaration (`--major`) and is
+refused otherwise. The bump marks the session, it does not measure it: three features
 and a fix in one session are still one release. What the rule refuses is a number that
 never moved, or one that moved backwards; a single step that understates the change is
 reported as a note, never as a failure.

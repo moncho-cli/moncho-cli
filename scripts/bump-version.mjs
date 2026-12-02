@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { bumpDistance, evaluateBump, nextVersion, parseSemver } from '../utils/version-bump.js';
+import { bumpDistance, crossesStability, evaluateBump, nextVersion, parseSemver } from '../utils/version-bump.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -33,14 +33,17 @@ const USAGE = `Usage: node scripts/bump-version.mjs [options]
 
 Options:
   --to <x.y.z>   set an explicit version
-  --major        step the major (a breaking change)
-  --minor        step the minor (a new behaviour)
+  --major        step the major (and declare the project stable if crossing 0.x -> 1.x)
+  --minor        step the minor (a new behaviour, and a breaking change while pre-1.0)
   --patch        step the patch (a fix, docs, tests) — the default
   --check        only check: the manifest must be ahead of the last release tag
   -h, --help     this text
 
-One step is enough even when a session changed many things. Nothing is committed or
-tagged: this edits the two files and prints what the release would be.`;
+One step is enough even when a session changed many things. While the major is 0 a
+breaking change is a **minor**, because 1.0.0 is the maintainer's stability marker:
+crossing to 1.x needs --major or an explicit --to 1.x, and is refused otherwise.
+Nothing is committed or tagged: this edits the two files and prints what the release
+would be.`;
 
 /** Read one JSON file under `dir`. */
 function readJson(dir, name) {
@@ -77,16 +80,29 @@ function withLockVersion(lock, version) {
 /**
  * Set the version of the manifest and the lockfile in `dir`.
  *
- * @param {{dir?: string, to: string}} options
+ * The `0.x -> 1.x` crossing is refused unless the caller declares it with
+ * `declareStability: true`. That crossing is not a bump classification can infer — it is
+ * the maintainer's statement that the project is stable, which is why the rule caps the
+ * *recommendation* at a minor while the major is `0`
+ * (`utils/version-bump.js#recommendedDistance`) and this guard makes the move itself
+ * explicit. `--major` and `--to 1.x` set the flag; nothing else does.
+ *
+ * @param {{dir?: string, to: string, declareStability?: boolean}} options
  * @returns {{from: string, to: string, distance: string, files: string[]}}
  */
-export function applyBump({ dir = root, to } = {}) {
+export function applyBump({ dir = root, to, declareStability = false } = {}) {
   if (!parseSemver(to)) throw new Error(`${JSON.stringify(to)} is not a semver`);
   const manifest = readJson(dir, MANIFEST);
   const from = manifest.version;
   const distance = bumpDistance(from, to);
   if (distance === 'none') throw new Error(`the version is already ${to}`);
   if (distance === 'backwards') throw new Error(`refusing to move ${from} -> ${to}: a published number is never reused`);
+  if (crossesStability(from, to) && !declareStability) {
+    throw new Error(
+      `refusing to move ${from} -> ${to}: crossing to 1.0.0 declares the project stable, `
+      + 'which is a maintainer decision, not a bump. Pass --major (or --to explicitly) to declare it.',
+    );
+  }
 
   writeJsonVerified(dir, MANIFEST, { ...manifest, version: to });
 
@@ -178,7 +194,12 @@ function main() {
   const kinds = args.filter((a) => a.startsWith('--kind=')).map((a) => a.slice(7));
   const verdict = evaluateBump({ from: manifest.version, to, kinds });
 
-  const report = applyBump({ to });
+  // Crossing to 1.x is a declaration, so the command that names it declares it: `--major`
+  // is the explicit "we are stable now" flag, and an explicit `--to 1.x` is the same
+  // statement written as a number. Anything else is refused by `applyBump()`.
+  const declareStability = args.includes('--major')
+    || (args.includes('--to') && crossesStability(manifest.version, to));
+  const report = applyBump({ to, declareStability });
   console.log(`${report.from} -> ${report.to} (${report.distance})`);
   console.log(`  ${verdict.message}`);
   console.log(`  ${report.files.join(', ')} rewritten`);
