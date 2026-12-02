@@ -58,12 +58,16 @@ you to run `git init`, because a checkout is what keeps its own files (`.moncho/
 `.git/info/exclude`, never your `.gitignore`, so your working tree is untouched. Pass
 `--skip-git` for a deliberate exception.
 
-Provider settings go in `./.env.moncho` — copy [.env.moncho.example](.env.moncho.example)
-and fill it in. Set the **endpoint** (`OPENAI_BASE_URL`), the **key**
-(`OPENAI_API_KEY`, omitted for Ollama) and the **model** (`OPENAI_MODEL`); a few optional
-knobs (`CONTEXT_MAX_LENGTH`, `PULSE_LIMIT`, `LOG_LEVEL`) sit beside them. A generic `.env`
-is deliberately ignored, so a project's own credentials never become the agent's provider.
-The full table is in [USAGE.md](USAGE.md#configuration).
+Provider settings go in `./.env.moncho` — see
+[.env.moncho.example](.env.moncho.example). Moncho has **no default provider**: the agent
+calls the endpoint you name, so the first `run` in a directory whose env file sets none asks
+for the endpoint, the model and the key, **tests the endpoint with one real request from
+inside the container**, and writes `./.env.moncho` only once it answers. Set the
+**endpoint** (`OPENAI_BASE_URL`), the **key** (`OPENAI_API_KEY`, omitted for Ollama) and the
+**model** (`OPENAI_MODEL`); a few optional knobs (`CONTEXT_MAX_LENGTH`, `PULSE_LIMIT`,
+`LOG_LEVEL`) sit beside them. A generic `.env` is deliberately ignored, so a project's own
+credentials never become the agent's provider. The full table is in
+[USAGE.md](USAGE.md#configuration).
 
 ## Measuring the agent
 

@@ -155,7 +155,26 @@ The file is sourced as shell, so quoting and comments behave the way you expect,
 values travel into the container as `-e NAME` — never as `-e NAME=value` — so a key does
 not appear in the host process list.
 
-Start from the example:
+Moncho has **no default provider**: the agent calls the endpoint you configure, and a
+run whose env file names none is refused rather than sent somewhere you never chose. The
+first `moncho-cli run` (or `start`) in such a directory therefore **asks** for the three
+fields below, **tests the endpoint with one real request**, and only then writes
+`./.env.moncho` for you — a fixed set of questions, nothing guessed or preselected, and the
+file readable by you alone. A local Ollama is a provider too: point `OPENAI_BASE_URL` at it
+and leave the key empty.
+
+The test is a real chat request to your endpoint, sent from inside the agent's container —
+so a local Ollama, reachable at `host.containers.internal` only from there, is tested
+exactly where the agent will call it. On success the file is written. If the provider does
+not answer (a wrong route, a rejected key, a model it does not serve), **nothing is saved**:
+you are shown the provider's own reason and offered three ways on — re-enter the values, save
+anyway, or abort. Ctrl-D cancels at any point and leaves no file, so a half-finished setup
+is never mistaken for a working one.
+
+The guide never overwrites a file that is already there: `.env.moncho` holds the optional
+knobs below as well, so an incomplete existing file is reported — not rewritten — and a
+non-interactive run (`--yes`, or a run with no terminal) is told what to add and stops. To
+start from the full example by hand instead:
 
 ```bash
 cp .env.moncho.example .env.moncho
@@ -163,9 +182,9 @@ cp .env.moncho.example .env.moncho
 
 | Variable | Default | Purpose |
 | -------- | ------- | ------- |
-| `OPENAI_BASE_URL` | `http://host.containers.internal:11434/api/chat` | Provider endpoint |
+| `OPENAI_BASE_URL` | — (required) | Provider endpoint; a run with no provider is refused |
 | `OPENAI_API_KEY` | — | Bearer token; omit for Ollama |
-| `OPENAI_MODEL` | `qwen3.6:35b` | Model name |
+| `OPENAI_MODEL` | — (required) | Model name |
 | `MODEL_TEMPERATURE` | unset | Sampling temperature (`0`–`2`); unset leaves the key out of the request |
 | `MONCHO_USER_AGENT` | unset | `User-Agent` header sent with every provider call and every `web_fetch`; unset sends none to the provider and presents `moncho-cli` when fetching |
 | `WEB_SEARCH_API_KEY` | — | Key the `web_search` tool sends; absent is a `MISSING_API_KEY` refusal |

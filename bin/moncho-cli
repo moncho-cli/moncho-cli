@@ -43,6 +43,8 @@ SCRIPT_DIR="$(cd "$(dirname "$ENTRY_SOURCE")" && pwd -P)"
 . "$SCRIPT_DIR/lib/common.sh"
 # shellcheck source=lib/env.sh
 . "$SCRIPT_DIR/lib/env.sh"
+# shellcheck source=lib/provider-guide.sh
+. "$SCRIPT_DIR/lib/provider-guide.sh"
 # shellcheck source=lib/image.sh
 . "$SCRIPT_DIR/lib/image.sh"
 # shellcheck source=lib/container.sh
@@ -148,6 +150,15 @@ Environment:
 
 The env file is sourced as shell, exactly like .env is today: quoting, comments and
 `export` all behave the way you expect. The agent itself reads nothing else.
+
+A run needs an inference provider to send prompts to, and moncho-cli has no default
+one. The first `run` (or `start`) in a directory whose env file sets no provider asks
+for OPENAI_BASE_URL, OPENAI_API_KEY and OPENAI_MODEL, tests the endpoint with one request
+from inside the container, and writes them to ./.env.moncho only once it answers. If it
+does not answer nothing is saved: you get the provider's reason and the choice to re-enter,
+save anyway, or abort (Ctrl-D cancels, leaving no file). With --yes, no terminal, or an
+existing incomplete file it prints what is missing and stops instead. A local Ollama is a
+provider too: point OPENAI_BASE_URL at it and leave the key empty.
 
 The directory must be a git repository: moncho writes inside the workspace, and the
 repository is what keeps those files out of your history. It never edits .gitignore.
@@ -269,7 +280,10 @@ main() {
       fi
       build_project_image_now
       ;;
-    run|start) require_docker; run_container_or_start ;;
+    # A run needs somewhere to send its prompts, and there is no default provider; this
+    # guides the first-time user to fill the three fields, and refuses before docker (which
+    # it does not need) as well as before a container is created.
+    run|start) ensure_provider_configured; require_docker; run_container_or_start ;;
     stop) require_docker; stop_container ;;
     shell) require_docker; open_shell ;;
     status) show_status ;;
