@@ -52,13 +52,19 @@ export const TRACKING_FILE_NAMES = Object.freeze({ task: TASK_FILE, plan: PLAN_F
  * @returns {{task: string, plan: string, folder: string|null}} project-relative paths
  */
 export function trackingPaths({ dir = null } = {}) {
-  const id = getSession()?.id;
+  const session = getSession();
+  const id = session?.id;
   // No session: no store. Never the project root — that pair belongs to nobody.
   if (!id) return { task: null, plan: null, folder: null };
-  const folder = sessionDir(id, dir ? { dir } : {});
+  // A session that resolved its own folder (a **sub-agent owner**, which nests under its
+  // parent) is used as-is; every other session derives one the ordinary way. This is the
+  // one place the child's nested location is honoured, so a child's pair is never written
+  // beside the orchestrator's (utils/tracking-owner.js#subAgentOwner).
+  const folder = typeof session.folder === 'string' && session.folder
+    ? session.folder
+    : sessionDir(id, dir ? { dir } : {});
   return { task: `${folder}/${TASK_FILE}`, plan: `${folder}/${PLAN_FILE}`, folder };
 }
-
 /** The checklist of the current session, or `null` when there is none at all. */
 export function readTaskContent(readFile = readFileIfExists) {
   return readTracking('task', readFile);

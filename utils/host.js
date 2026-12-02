@@ -7,6 +7,8 @@
  * tool reads it at call time.
  */
 
+import { currentOwner } from './tracking-owner.js';
+
 let contextWindow = null;
 
 /** Register the active context window (called by main.js). */
@@ -182,8 +184,32 @@ export function registerSession(session, taskContent = null, planContent = null)
   return currentSession;
 }
 
-/** @returns {object|null} The current session object with taskContent and planContent. */
+/**
+ * The session the current piece of work belongs to.
+ *
+ * Two sources, in this order, and the *order* is the safety rule
+ * (`utils/tracking-owner.js`, docs/context/subagents):
+ *
+ *  1. the **per-agent owner** — the async task's own context (`currentOwner()`). A
+ *     sub-agent's run establishes one, so a child's `update_task` resolves to the child's
+ *     own pair and never touches the orchestrator's. When an owner is present it is the
+ *     answer, **whether or not** the registered session matches: an owner that cannot be
+ *     resolved must fail closed rather than fall back up to the parent, because silently
+ *     writing into the orchestrator's checklist is the invisible corruption this exists to
+ *     prevent.
+ *  2. the **registered top-level session** — the one conversation a person is driving,
+ *     which is every caller that is not a sub-agent and so keeps behaving exactly as before.
+ *
+ * The owner's shape is a subset of a session's (`id`, `dir`, `folder`, and the `subagent`
+ * marker), and it deliberately carries **no** `taskContent`/`planContent`: a child that has
+ * not written its own checklist yet must read nothing rather than inherit the parent's.
+ *
+ * @returns {object|null} The current session (or owner) object, with `taskContent`/
+ *   `planContent` when it is a real session.
+ */
 export function getSession() {
+  const owner = currentOwner();
+  if (owner) return owner;
   return currentSession;
 }
 
@@ -194,20 +220,51 @@ export function clearSession() {
 
 /** Get the task.md content for the current session, or null. */
 export function getSessionTaskContent() {
-  return currentSession?.taskContent || null;
+  // Through `getSession()`, so a sub-agent owner reads its *own* snapshot (which is nothing
+  // until it writes one) rather than the orchestrator's checklist (`utils/tracking-owner.js`).
+  return getSession()?.taskContent || null;
 }
 
 /** Get the implementation_plan.md content for the current session, or null. */
 export function getSessionPlanContent() {
-  return currentSession?.planContent || null;
+  return getSession()?.planContent || null;
 }
 
 /** Update the task.md content for the current session. */
 export function setSessionTaskContent(content) {
+  // The *registered* session is the one a save snapshots, so the mirror writes there even
+  // when the caller runs under an owner: an owner never has its own record to update yet.
   if (currentSession) currentSession.taskContent = content;
 }
 
 /** Update the implementation_plan.md content for the current session. */
 export function setSessionPlanContent(content) {
   if (currentSession) currentSession.planContent = content;
+}
+// ---------------------------------------------------------------------------
+// The sub-agent service (app/subagent-service.js, docs/context/subagents)
+// ---------------------------------------------------------------------------
+// A sub-agent spawn reaches the running conversation through this registry for the same
+// reason `compact_context` reaches the window: `tools/investigate.js` is a plain function
+// with JSON arguments, so it cannot be handed the parent's provider call, its tool map or
+// its abort signal. main.js builds the service over those seams and registers it here; the
+// tool reads it at call time. With nothing registered (a bare tool call, the tool-level
+// suites, a front end with no provider) the tool answers NO_SUBAGENT_SERVICE rather than
+// guessing — an absent service is silence, never a half-built child.
+
+let subAgentService = null;
+
+/** Register the live sub-agent service (called by main.js). */
+export function registerSubAgentService(service) {
+  subAgentService = service || null;
+  return subAgentService;
+}
+
+/** @returns {import('../app/subagent-service.js')|null} */
+export function getSubAgentService() {
+  return subAgentService;
+}
+
+export function clearSubAgentService() {
+  subAgentService = null;
 }

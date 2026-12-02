@@ -191,6 +191,26 @@ function toRatio(value, fallback) {
   return ratio > 0 && ratio < 1 ? ratio : fallback;
 }
 
+/**
+ * Like `toRatio`, but an explicit **`0` is a value** rather than a fallback.
+ *
+ * The jitter share uses `0` to mean "off" — a deterministic wait — and `toRatio` applies
+ * `> 0`, so a deliberate `0` was rewritten into the default and the documented "off" was
+ * unreachable: the jitter knob could not actually remove the jitter it names. Unset still
+ * falls back, and a negative, out-of-range or unparseable value still falls back too, so a
+ * typo cannot remove the bound. The share is forced strictly below 1 so it stays a
+ * *fraction* of the wait: `1` would double it rather than spread it.
+ */
+function toRatioOrZero(value, fallback) {
+  const raw = String(value ?? "").trim();
+  if (raw === "") return fallback;
+  const percent = raw.endsWith("%");
+  const parsed = Number.parseFloat(percent ? raw.slice(0, -1) : raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  const ratio = percent || parsed >= 1 ? parsed / 100 : parsed;
+  return ratio >= 0 && ratio < 1 ? ratio : fallback;
+}
+
 /** Token budget for the context window; exceeding it triggers a compaction. */
 export const CONTEXT_MAX_LENGTH = toPositiveInt(process.env.CONTEXT_MAX_LENGTH, 128000);
 /** The raw CONTEXT_MAX_LENGTH override, or null when the user did not set one. */
@@ -543,6 +563,70 @@ export const TOO_MANY_TOOL_CALLS_GUIDANCE =
   `Ask for at most ${MAX_PARALLEL_TOOL_CALLS} tools at a time and wait for their results before the next batch.`;
 
 // ---------------------------------------------------------------------------
+// The shared provider throttle (utils/provider-throttle.js)
+// ---------------------------------------------------------------------------
+// One provider, many callers. A single conversation calls the model one call at a
+// time, so nothing here was needed while that was the only shape; the moment a turn
+// can run several sub-agents at once, the calls fan out and the provider answers 429 —
+// or, worse, bans the key. So the bound is **the provider's**, not one agent's, and it
+// lives in one place every caller goes through.
+
+/**
+ * How many provider calls may be **in flight at once**, across every agent.
+ *
+ * This is the concurrency half of the bound, and it is distinct from the rate below:
+ * a provider can allow 60 requests a minute and still refuse 20 open at the same
+ * instant. `2` is deliberately low — enough to overlap two sub-agents' thinking, few
+ * enough that a hosted provider never sees a burst — and it is a **default**: the knob
+ * is there because a local Ollama wants a different number from a cloud endpoint.
+ */
+export const MAX_INFLIGHT_PROVIDER_CALLS = toPositiveInt(process.env.MAX_INFLIGHT_PROVIDER_CALLS, 2);
+
+/**
+ * How many provider calls may be **started per minute**, across every agent.
+ *
+ * The rate half of the bound, as a token bucket: the bucket holds this many tokens and
+ * refills at this rate, and a call that finds it empty waits rather than failing. The
+ * default is the documented rate of many hosted chat endpoints; a local install can
+ * raise it, and `0` is not accepted — a zero rate would deadlock every call, so junk and
+ * zero both fall back to the default rather than silently stopping all work.
+ */
+export const PROVIDER_REQUESTS_PER_MINUTE = toPositiveInt(process.env.PROVIDER_REQUESTS_PER_MINUTE, 60);
+
+/**
+ * The first backoff, in milliseconds, for a provider call that failed.
+ *
+ * It **equals the old fixed retry delay** (`api/ollama.js`'s `RETRY_DELAY_MS`, once 5000)
+ * on purpose: with the defaults and no `Retry-After`, the wait a single caller sees is
+ * byte-for-byte the one it saw before this module existed, so the throttle is purely
+ * additive until it is asked for more.
+ */
+export const PROVIDER_RETRY_BASE_MS = toPositiveInt(process.env.PROVIDER_RETRY_BASE_MS, 5000);
+
+/**
+ * The ceiling one retry wait may reach, in milliseconds.
+ *
+ * Exponential backoff without a ceiling climbs past any provider's rate window and
+ * leaves the user waiting on a call that could have been retried; the cap keeps the
+ * last attempt prompt. It is the ceiling on the **whole** wait: the exponential is capped
+ * at it and the jitter is then fitted *inside* it, so no branch ever exceeds it — which is
+ * what makes it a bound rather than a suggestion. It caps a provider's own `Retry-After`
+ * the same way, so a hostile or mistaken header cannot stall a turn for an hour.
+ */
+export const PROVIDER_RETRY_MAX_MS = toPositiveInt(process.env.PROVIDER_RETRY_MAX_MS, 60000);
+
+/**
+ * The random share added to a backoff, as a fraction of the computed wait (0–1).
+ *
+ * Jitter is what stops several agents that failed together from retrying **together**:
+ * without it, N callers back off the same amount and hit the provider as one burst again,
+ * which is the thundering herd the whole module exists to prevent. `0` is allowed and
+ * means "no jitter" — a deterministic wait, which is what a test asks for.
+ */
+export const PROVIDER_RETRY_JITTER = toRatioOrZero(process.env.PROVIDER_RETRY_JITTER, 0.5);
+
+
+// ---------------------------------------------------------------------------
 // Read tools (task-backlog: "the blob tool when the parameters are too lax gives
 // gigantic responses, the tool should reject losely defined arguments, same with
 // other tools, and read_file should also have some sort of by default truncation,
@@ -609,3 +693,77 @@ export const MODEL_RESULT_MAX_CHARS = normalizeModelResultCap(
 export const BLOB_MAX_FILES_CEILING = 40;
 export const BLOB_MAX_BYTES_PER_FILE_CEILING = 256 * 1024;
 export const BLOB_MAX_TOTAL_BYTES_CEILING = 512 * 1024;
+
+// ---------------------------------------------------------------------------
+// Sub-agents (app/subagent-runtime.js)
+// ---------------------------------------------------------------------------
+// A sub-agent is a second context window with its own bounded pulse, so the three
+// bounds below exist to stop a runaway child: how long it may work, how many run at
+// once, and how much of its transcript (none of it, in fact) reaches the parent.
+// Every one of them is a **default**, normalised like the knobs above, because a
+// broken environment variable must never be able to remove a bound.
+
+/**
+ * How many model calls one sub-agent may spend before its runtime stops it.
+ *
+ * A child works on one question, so it does not need the 30 calls the pulse allows a
+ * whole item: `12` lets it read a few files, grep and answer, and stops the runaway
+ * long before it could spend the parent's budget. Read on the child's **own** pulse,
+ * never the parent's, so a child that loops cannot advance the parent's counter.
+ */
+export const SUBAGENT_MAX_MODEL_CALLS = toPositiveInt(process.env.SUBAGENT_MAX_MODEL_CALLS, 12);
+
+/**
+ * How many sub-agents may run at once under one orchestrator.
+ *
+ * This is *not* the provider bound (`MAX_INFLIGHT_PROVIDER_CALLS`, which caps the calls
+ * themselves); it bounds how many children the host will track and paint at a time, so a
+ * model that spawns twenty gets a structured refusal rather than twenty half-open
+ * sessions. The provider throttle is still what actually protects the endpoint.
+ */
+export const SUBAGENT_MAX_INFLIGHT = toPositiveInt(process.env.SUBAGENT_MAX_INFLIGHT, 3);
+
+/**
+ * The ceiling on the single summary a sub-agent returns to its parent, in characters.
+ *
+ * The whole point of a sub-agent is that its transcript — every read, every grep, every
+ * tool result — stays **out** of the parent window, and only one summary crosses back
+ * (`app/subagent-runtime.js`). Without a cap that summary could be a transcript in
+ * disguise, so it is bounded here; the child keeps its own `read_capture` handles, so a
+ * bulky finding is still reachable rather than lost.
+ */
+export const SUBAGENT_RESULT_MAX_CHARS = toPositiveInt(process.env.SUBAGENT_RESULT_MAX_CHARS, 4000);
+
+/**
+ * How much of the main context each sub-agent may use, as a fraction (0–1).
+ *
+ * A child exists to read broadly and hand back a sentence, so it needs real room — a
+ * quarter of the main window (`0.25`, ~32k on a 128k default) lets it read half a dozen
+ * files and grep the tree without ever touching the parent's budget. The value is a
+ * **fraction of `CONTEXT_MAX_LENGTH` rather than an absolute**, so one knob keeps the child
+ * proportionate on any provider: shrinking the main window shrinks every child with it,
+ * which is the property an absolute number would lose.
+ */
+export const SUBAGENT_CONTEXT_RATIO = toRatio(process.env.SUBAGENT_CONTEXT_RATIO, 0.25);
+
+/**
+ * The token budget one sub-agent window is sized to.
+ *
+ * Derived from the ratio above so the two can never disagree, and floored to a whole token
+ * count. This is the value `app/subagent-runtime.js` hands `new ContextWindow`: when the
+ * child's own window outgrows it, the runtime compacts the child **itself** (the child is
+ * denied `compact_context`, which would reach the parent's window), so this is a real bound
+ * on what a child can carry, not a label.
+ */
+export const SUBAGENT_CONTEXT_TOKENS = Math.max(1, Math.floor(CONTEXT_MAX_LENGTH * SUBAGENT_CONTEXT_RATIO));
+
+/**
+ * The name of the tool that spawns a sub-agent.
+ *
+ * One place names it because three do different jobs with the same string: `tools/investigate.js`
+ * declares it, the promotion writes it into the chunk's signature so the replay names the call
+ * that produced a child's answer (`app/subagent-promote.js`), and the mode policy lists it as
+ * the tool that reaches children. A second spelling in any of them would make a promoted
+ * result unattributable to the call the model made.
+ */
+export const SUBAGENT_TOOL_NAME = 'investigate';

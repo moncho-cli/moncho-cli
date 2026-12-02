@@ -52,6 +52,7 @@ specs:
   - context/model-usage
   - context/call-pulse
   - context/tool-result-cap
+  - context/subagents
   - interface/interrupt-controls
   - interface/collapse-notice
   - interface/tui
@@ -79,6 +80,7 @@ specs:
   - interface/tracking-notice
   - interface/tracking-block
   - runtime/provider-calls
+  - runtime/provider-throttle
   - runtime/provider-diagnostics
   - runtime/run-flags
   - runtime/cli-subcommands

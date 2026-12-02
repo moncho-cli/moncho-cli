@@ -1,0 +1,44 @@
+id: runtime/provider-throttle
+domain: runtime
+title: One shared provider throttle — concurrency, rate and Retry-After-aware jittered backoff
+status: active
+summary: >
+  Every provider call in the process goes through one shared throttle, because the bound
+  a 429 describes belongs to the provider and not to one agent. Three separate limits are
+  enforced together, since they are three different ways a provider says no: a
+  concurrency cap on how many calls are open at once (MAX_INFLIGHT_PROVIDER_CALLS), a
+  token-bucket rate governor on how many calls are started per minute
+  (PROVIDER_REQUESTS_PER_MINUTE), and a jittered, Retry-After-aware backoff for the wait
+  after a failure. parseRetryAfter reads both documented header shapes (a numeric count of
+  seconds and an HTTP-date) and answers null for anything else, so a malformed header is no
+   reason to wait. retryDelayMs is pure and decides the wait in one order: the provider's own
+   Retry-After wins when it is present, otherwise an exponential wait capped at
+   PROVIDER_RETRY_MAX_MS, plus jitter of up to PROVIDER_RETRY_JITTER of the computed wait so
+   callers that failed together do not retry together. PROVIDER_RETRY_MAX_MS bounds the whole
+   wait, jitter included — the jittered wait is clamped at it — and PROVIDER_RETRY_JITTER=0
+   turns jitter off entirely. createProviderThrottle takes an
+  injected clock, and providerThrottle is the process-wide singleton api/ollama.js uses by
+  default. acquire() returns the release the caller owes and rejects only with the caller's
+  own abort reason, never leaking a slot when it does.
+code:
+  - path: utils/provider-throttle.js
+    symbols: [parseRetryAfter, retryDelayMs, createProviderThrottle, providerThrottle]
+  - path: api/ollama.js
+    symbols: [callOllama]
+  - path: config/constants.js
+    symbols: [MAX_INFLIGHT_PROVIDER_CALLS, PROVIDER_REQUESTS_PER_MINUTE, PROVIDER_RETRY_BASE_MS, PROVIDER_RETRY_MAX_MS, PROVIDER_RETRY_JITTER]
+tests:
+  - path: tests/provider-throttle.test.js
+    cases:
+      - "a numeric Retry-After is read as seconds, and an HTTP-date as a wait from now"
+      - "a Retry-After that is neither a number nor a date is not a reason"
+      - "without a Retry-After the wait is exponential and capped"
+      - "the provider Retry-After wins over the computed backoff, and is capped too"
+      - "jitter stays within its band, never past the ceiling, and can be turned off"
+      - "the whole wait is bounded, however far the attempt counter and the draw climb"
+      - "PROVIDER_RETRY_JITTER=0 means no jitter through the env var, not just the argument"
+      - "the in-flight cap is never exceeded, and a released slot lets the next caller in"
+      - "the rate bucket admits a burst, then makes the next caller wait for a refill"
+      - "a caller that aborts while queued rejects and never leaks its slot"
+      - "release is idempotent, so a finally and a pre-backoff call can both run"
+      - "an already-aborted signal refuses before taking any slot"

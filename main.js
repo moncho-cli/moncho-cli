@@ -22,8 +22,12 @@ import { runSessionLoop, handleCommand } from './app/session-loop.js';
 import { createWorkDrive } from './app/work-drive.js';
 import { createDesignReview } from './app/design-review.js';
 import { createBusyCommandRunner } from './app/busy-command.js';
+import { createSubAgentService } from './app/subagent-service.js';
+import { createSubAgentBar } from './app/subagent-bar.js';
+import { createSubAgentBlocks } from './app/subagent-block.js';
+import { TRANSCRIPT_BOTTOM } from './app/tui-layout.js';
 import { takeQueuedPrompt } from './app/message-queue.js';
-import { registerSession, registerTrackingNotifier, registerCollapseNotifier, registerLogger } from './utils/host.js';
+import { registerSession, registerTrackingNotifier, registerCollapseNotifier, registerLogger, registerSubAgentService } from './utils/host.js';
 import { createLogger, logEvent } from './utils/logger.js';
 import { createTrackingAnnouncer } from './app/tracking-block.js';
 import { createCollapseNotifier } from './app/collapse-notice.js';
@@ -276,9 +280,35 @@ async function main() {
   const saveSession = record.saveSession;
   autosave = record.autosave;
 
+  // The sub-agent service (app/subagent-service.js, docs/context/subagents): the seam
+  // `tools/investigate.js` reaches through the registry. It is built over the parent's own
+  // provider call, its read-only tool map and its abort signal, and it owns the two things a
+  // spawn needs that outlive one call — the pool that bounds how many children run at once,
+  // and the pinned blocks that show a running child in the conversation without any of its
+  // working entering the parent's context. With no TUI the pinned bar is absent and the
+  // service still runs; the tool answers NO_SUBAGENT_SERVICE only when nothing is
+  // registered at all, which is the honest answer for a front end with no provider.
+  const subAgentBar = tui
+    ? createSubAgentBar({
+      screen: tui.screen,
+      // The pin floats just above the conversation's own bottom edge, which the queue bar
+      // moves up while messages are pending (docs/interface/message-queue).
+      bottomOf: () => TRANSCRIPT_BOTTOM + (tui.queuedCount ? tui.queueHeight : 0),
+      refresh: tui.refresh,
+    })
+    : null;
+  registerSubAgentService(createSubAgentService({
+    callModel: (messages, tools, signal, callOptions) =>
+      callOllama(messages, tools, false, signal, { ...callOptions, systemPrompt: false }),
+    toolFunctions,
+    getTools,
+    getSignal: getAbortSignal,
+    blocks: tui ? createSubAgentBlocks({ paint: (view) => subAgentBar?.paint(view) }) : null,
+    log,
+  }));
+
   // Register the session, then give its folder the two tracking files it owns
-  // (agent/sessions/<id>/task.md and implementation_plan.md, docs/agent/task-tracking).
-  // A fresh session inherits a root `task.md` when there is one, so an operator with a
+  // (agent/sessions/<id>/task.md and implementation_plan.md, docs/agent/task-tracking).  // A fresh session inherits a root `task.md` when there is one, so an operator with a
   // checklist in the tree keeps working; the bytes written are canonical.
   registerSession(sessions);
   ensureTrackingFiles();

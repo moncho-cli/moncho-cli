@@ -6,6 +6,7 @@ import { recordProviderFailure } from './provider-diagnostics.js';
 import { normalizeResponse } from './provider-response.js';
 import { readStream } from './stream-reader.js';
 import { renderFileLineLimit, unresolvedPlaceholders } from '../utils/file-size-budget.js';
+import { providerThrottle, retryDelayMs, parseRetryAfter } from '../utils/provider-throttle.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -140,9 +141,9 @@ function captureThinking(thinking) {
   }
 }
 
-/** How long to wait before retrying a failed attempt. */
-const RETRY_DELAY_MS = 5000;
-
+// The backoff itself lives in utils/provider-throttle.js (`PROVIDER_RETRY_BASE_MS` is the
+// first wait, and the old fixed 5000 is its default), so there is no local constant to
+// drift from the config.
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -227,7 +228,15 @@ export { normalizeUsage } from './provider-response.js';
  *   leaving an error line in the transcript forever (app/notice-overlay.js).
  */
 export async function callOllama(messages, tools, isStreaming = false, signal = null, options = {}) {
-  const { systemPrompt = true, onRetry = null, retryDelayMs = RETRY_DELAY_MS } = options;
+  const {
+    systemPrompt = true,
+    onRetry = null,
+    // An explicit override wins over the computed wait, unchanged from before the throttle
+    // existed (`retryDelayMs: 1` is how a suite skips the sleep). When it is absent the
+    // wait is computed, `Retry-After` first (utils/provider-throttle.js#retryDelayMs).
+    retryDelayMs: retryDelayOverride = null,
+    throttle = providerThrottle,
+  } = options;
 
   // Load system prompt if not cached or if cache is empty
   if (systemPrompt && !systemPromptCache) {
@@ -250,7 +259,13 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
   const maxRetries = 3;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    // A slot is taken for the length of one attempt and never held across a backoff, so a
+    // caller queued behind this one is not starved by a retry sleep. `acquire()` rejects
+    // with the abort reason when the user cancelled before the call even started, and the
+    // `finally` below returns the slot whichever way the attempt ends.
+    let releaseSlot = null;
     try {
+      releaseSlot = await throttle.acquire(signal);
       if (!isStreaming) {
         // Non-streaming call
         const response = await fetch(BASE_URL, {
@@ -266,7 +281,7 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
           // provoked it, and whether the tool calls in that history are still answered
           // (api/provider-diagnostics.js). A streaming request is refused on exactly the
           // same grounds, so both branches record the same record.
-          throw await recordProviderFailure({
+          const failure = await recordProviderFailure({
             response,
             messages: ollamaMessages,
             tools,
@@ -276,6 +291,11 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
             attempt,
             maxRetries,
           });
+          // The provider's own answer on how long to wait, carried on the error so the
+          // retry path reads it (utils/provider-throttle.js#parseRetryAfter). A header the
+          // provider did not send leaves this `null`, and the computed backoff applies.
+          failure.retryAfterMs = parseRetryAfter(response.headers?.get?.('retry-after'));
+          throw failure;
         }
 
         // The reasoning rides the same reply (api/provider-response.js keeps it), so
@@ -298,7 +318,7 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
           // provoked it, and whether the tool calls in that history are still answered
           // (api/provider-diagnostics.js). A streaming request is refused on exactly the
           // same grounds, so both branches record the same record.
-          throw await recordProviderFailure({
+          const failure = await recordProviderFailure({
             response,
             messages: ollamaMessages,
             tools,
@@ -308,6 +328,11 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
             attempt,
             maxRetries,
           });
+          // The provider's own answer on how long to wait, carried on the error so the
+          // retry path reads it (utils/provider-throttle.js#parseRetryAfter). A header the
+          // provider did not send leaves this `null`, and the computed backoff applies.
+          failure.retryAfterMs = parseRetryAfter(response.headers?.get?.('retry-after'));
+          throw failure;
         }
 
         const reader = response.body.getReader();
@@ -344,10 +369,14 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
         throw error;
       }
       if (attempt < maxRetries) {
-        const report = { attempt, maxRetries, delayMs: retryDelayMs, error };
+        // The provider's own `Retry-After` wins over the computed backoff, and an explicit
+        // `retryDelayMs` option (how a suite skips the sleep) wins over both — see
+        // utils/provider-throttle.js#retryDelayMs.
+        const delayMs = retryDelayOverride ?? retryDelayMs({ attempt, retryAfterMs: error.retryAfterMs });
+        const report = { attempt, maxRetries, delayMs, error };
         // One line per retried attempt: the transcript shows a transient notice, the
         // log keeps the record that outlives the session.
-        logEvent('warn', 'provider', `attempt ${attempt}/${maxRetries} failed; retrying in ${retryDelayMs}ms`, error);
+        logEvent('warn', 'provider', `attempt ${attempt}/${maxRetries} failed; retrying in ${delayMs}ms`, error);
         if (typeof onRetry === 'function') {
           try {
             onRetry(report);
@@ -355,13 +384,20 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
             // display only: a broken notice hook must never cost the user the retry
           }
         } else {
-          console.warn(`Ollama call failed (attempt ${attempt}/${maxRetries}): ${error.message}. Retrying in ${retryDelayMs/1000} seconds...`);
+          console.warn(`Ollama call failed (attempt ${attempt}/${maxRetries}): ${error.message}. Retrying in ${delayMs/1000} seconds...`);
         }
-        await sleep(retryDelayMs);
+        // Hand the slot back *before* waiting, so the backoff does not hold the provider
+        // bound while another caller could be working. `release()` is idempotent, so the
+        // `finally` below is a harmless second call.
+        if (releaseSlot) { releaseSlot(); releaseSlot = null; }
+        await sleep(delayMs);
       } else {
         logEvent('error', 'provider', `attempt ${attempt}/${maxRetries} failed; giving up`, error);
         throw error;
       }
+    } finally {
+      // Whichever way the attempt ended — a return, a throw, an abort — the slot goes back.
+      if (releaseSlot) releaseSlot();
     }
   }
 }

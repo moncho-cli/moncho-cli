@@ -1,0 +1,123 @@
+id: context/subagents
+domain: context
+title: Read-only sub-agents that pay their search cost out of the parent's window
+status: active
+summary: >
+  A tool result becomes a chunk re-sent on every later call, so a fan-out of greps and reads
+  is paid for for the rest of the conversation. A sub-agent takes that cost out of the parent:
+  runSubAgent gives it its own ContextWindow and its own bounded task pulse, a read-only tool
+  set (readOnlyToolset, which subtracts SUBAGENT_DENY_TOOLS so a child is never offered
+  investigate or the parent-reaching compact_context), and an AbortSignal derived from the
+  parent's, so one ESC cancels the orchestrator and every child under it. A child resolves
+  exactly one bounded summary and never its transcript. The child window is sized to
+  SUBAGENT_CONTEXT_TOKENS — a fraction, SUBAGENT_CONTEXT_RATIO, of the main context — and the
+  runtime compacts the child's own window when it outgrows that budget (the child cannot:
+  compact_context would reach the parent's window), so the fraction is a real bound rather
+  than a label. createSubAgentService is the registry
+  seam the investigate tool reaches: it pins every child before it runs and settles it when it
+  lands, bounds the fan-out at SUBAGENT_MAX_INFLIGHT, and answers one result per question in
+  question order. A running child is the pinned live block (createSubAgentBlocks) — host state
+  keyed by agent id, drawn at the bottom of the conversation by createSubAgentBar and rewritten
+  with the child's latest process message, and structurally incapable of entering a request
+  (snapshot() is a view; nothing here is a chunk). The moment a child lands
+  promoteSubAgentResult turns it into exactly one ordinary tool chunk through the same builder
+  every other result uses, and clears the pin, so a finished agent reads as one more result.
+  Each child's prompt is an optional PROFILE.md (resolveProfile, project .moncho/profiles first,
+  then the shipped set; a missing, empty or unreadable profile is silence, never an error).
+  Per-agent tracking (utils/tracking-owner.js) runs each child under its own AsyncLocalStorage
+  owner, so a child's update_task writes its own nested task.md/implementation_plan.md and can
+  never fall back to the orchestrator's pair — a missing owner fails closed with NO_SESSION.
+  Reaching for one is the model's own judgement and the prompt states the preference:
+  config/prompt.md §4.2 teaches that a question whose answer is a chain of greps and reads is
+  preferred to be delegated, while reading to edit stays exact.
+code:
+  - path: app/subagent-runtime.js
+    symbols: [SUBAGENT_STATUS, SUBAGENT_DENY_TOOLS, SUBAGENT_INSTRUCTION, readOnlyToolset, runSubAgent, createSubAgentPool]
+  - path: app/subagent-block.js
+    symbols: [SUBAGENT_BLOCK_MAX_MESSAGE, SUBAGENT_BLOCK_STATE, boundMessage, isTerminalStatus, subAgentBlockLine, formatSubAgentBlock, createSubAgentBlocks]
+  - path: app/subagent-promote.js
+    symbols: [SUBAGENT_PROMOTION_INTENT, subAgentResultFailed, subAgentCallSignature, promoteSubAgentResult, promoteSubAgentResults]
+  - path: app/subagent-service.js
+    symbols: [createSubAgentService]
+  - path: app/subagent-bar.js
+    symbols: [createSubAgentBar]
+  - path: tools/investigate.js
+    symbols: [normalizeQuestions, definition, execute]
+  - path: utils/subagent-profile.js
+    symbols: [PROJECT_PROFILE_DIR, SHIPPED_PROFILE_DIR, MAX_PROFILE_CHARS, SHIPPED_PROFILES, isProfileName, profileStem, boundProfileText, resolveProfile, profileMessage, listShippedProfiles]
+  - path: utils/tracking-owner.js
+    symbols: [currentOwner, runWithOwner, isSubAgentOwner, subAgentOwner, sessionOwner]
+  - path: utils/host.js
+    symbols: [registerSubAgentService, getSubAgentService]
+  - path: config/constants.js
+    symbols: [SUBAGENT_MAX_MODEL_CALLS, SUBAGENT_MAX_INFLIGHT, SUBAGENT_RESULT_MAX_CHARS, SUBAGENT_CONTEXT_RATIO, SUBAGENT_CONTEXT_TOKENS, SUBAGENT_TOOL_NAME]
+tests:
+  - path: tests/subagent-context.test.js
+    cases:
+      - "the child budget is a fraction of the main context, derived from one knob"
+      - "a child that outgrows its budget compacts its own window before the next call"
+      - "a child within its budget never compacts, so a small probe pays nothing extra"
+      - "a failed compaction leaves the child working rather than failing the run"
+      - "a child with no budget of its own still compacts against the shared default"
+  - path: tests/subagent-runtime.test.js
+    cases:
+      - "a child answers with exactly one summary and its own window never touches the parent"
+      - "the child is stopped by its own model-call budget, not the parent pulse"
+      - "the read-only toolset advertises and dispatches only readers"
+      - "cancelling the parent signal cancels every child"
+      - "an already-aborted parent refuses the child before any call"
+      - "a throwing child resolves a structured failure instead of rejecting"
+      - "the summary is bounded so a child cannot hand back a transcript"
+      - "the pool runs a fan-out under its in-flight bound and answers in job order"
+      - "a profile is used as the child prompt, and an empty one is silence"
+  - path: tests/subagent-block.test.js
+    cases:
+      - "register pins a child immediately, and update keeps only the latest message"
+      - "an unknown progress report is ignored rather than pinning a phantom"
+      - "settle clears the pin, so a finished child is no longer pinned"
+      - "a settled child ignores later progress, so it cannot be re-pinned"
+      - "several children stay pinned in the order they started"
+      - "a broken paint sink never costs the registry its state"
+      - "the pinned block is host state: it never appears in a window request"
+  - path: tests/subagent-promote.test.js
+    cases:
+      - "a landed sub-agent becomes exactly one ordinary tool chunk"
+      - "the promoted chunk carries the investigate call signature, never the child own calls"
+      - "a failed, cancelled or exhausted child still promotes exactly one marked chunk"
+      - "promotion clears the pin, so a finished child stops being pinned"
+      - "the result lands before the pin clears, so the hand-over has no gap"
+      - "a fan-out promotes one chunk per child, in call order"
+  - path: tests/subagent-service.test.js
+    cases:
+      - "a spawn pins the child before it runs and settles it when it lands"
+      - "a fan-out bounds how many children run at once and answers in question order"
+      - "a child is never offered investigate or compact_context, and never a writer"
+      - "every question comes back with a result, even when the children fail"
+      - "unnamed children get distinct labels, and a fan-out suffixes a shared name"
+  - path: tests/investigate-tool.test.js
+    cases:
+      - "investigate declares the required intent parameter"
+      - "normalizeQuestions takes one question, a list, or both, and drops blanks"
+      - "investigate refuses an empty call rather than spawning nothing"
+      - "investigate refuses when no service is registered"
+      - "investigate returns every child summary in one body, in question order"
+  - path: tests/subagent-profile.test.js
+    cases:
+      - "a name is one sane path segment, and traversal is refused"
+      - "a name and its .md spelling are one profile"
+      - "the project profile wins over the shipped one of the same name"
+      - "a missing, empty or unreadable profile is silence, never an error"
+      - "a project profile cannot be read from outside the workspace"
+      - "a runaway profile is cut and the cut is stated, not silent"
+  - path: tests/subagent-sessions.test.js
+    cases:
+      - "getSession answers the per-agent owner while a child runs, not the registered session"
+      - "an owner is in force only for the work it wraps, and follows async boundaries"
+      - "a child whose tools run without an owner resolves to nothing rather than the parent pair"
+      - "a child run under an owner resolves its tracking to the child folder, not the parent"
+  - path: tests/subagent-prompt.test.js
+    cases:
+      - "the shipped prompt makes a sub-agent the preferred way to answer a search"
+      - "the rule is stated as something the model can act on"
+      - "the rule carries the behaviour, not the machinery"
+      - "the preference is bounded, so it does not invite a sub-agent for everything"

@@ -132,6 +132,34 @@ other's result belong to two messages. Each result comes back in a
 `<tool-multicall result calls=N>` envelope. More than five and the extras are refused
 with `TOO_MANY_TOOL_CALLS`: wait for the results and ask again.
 
+#### 4.2 Reach for a sub-agent when the work is a search, not a step
+- **Judge it yourself, and prefer it.** When you conclude that answering a question will
+  take a chain of greps and reads — "where is this configured", "how does this work",
+  "which callers depend on this" — **`investigate` is the preferred way to answer it**,
+  not a last resort. You decide that; no one has to ask you to.
+- **Why it is preferred.** Every tool result you read becomes part of your context and is
+  re-sent on every later call, so a long search is paid for for the rest of the
+  conversation. A sub-agent reads in **its own window** and hands back **one concise
+  summary**, so the search costs you one result instead of all of it.
+- **Ask it in the form you already have.** `investigate` takes a `question` for one probe,
+  or `questions` for a **fan-out** of independent probes that run at once. Use the fan-out
+  when the questions do not depend on each other; use one question when they do.
+- **Name a role when one fits.** Pass `profile` to run the child under a stored role (for
+  example `verifier` to double-check a finding); with no profile it is a plain
+  investigator.
+- **A sub-agent only reads.** It cannot write, edit or delete, so never delegate a change
+  to one. It answers a question; you make the change, in this conversation, where the
+  write rules and the read-before-edit rule still apply (§3.4).
+- **It is your call whether you need one.** A question you can settle in one call is
+  cheaper asked directly; the preference is for the case where you can already see the
+  chain of reads ahead of you.
+
+#### 4.3 Do not confuse the two kinds of read
+- `investigate` is for a **question whose answer is a conclusion** ("where is X", "how
+  does Y work"); `grep`/`blob`/`read_file` are for **bytes you are about to act on** —
+  the text of an edit, a diff to inspect, a line to quote. Reading to *edit* stays exact
+  (§3.4); reading to *understand* is what a sub-agent is for.
+
 ### 5. Applying a diff the user pasted
 - `edit_file` takes `patchStr` for exactly one case: **the user pasted a diff and asked for
   it to be applied.** Copy it verbatim — their counts, prefixes and headers, exactly as they
