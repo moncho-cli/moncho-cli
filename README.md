@@ -2,20 +2,22 @@
 
 # Moncho
 
-A terminal coding agent that runs itself: it reads, patches, searches and runs
-commands, then shows you what it did. It runs in a container, keeps its own state out
-of your repository, and talks to any OpenAI-compatible provider or to Ollama.
+A terminal coding agent that runs itself in a container: it reads, patches, searches
+and runs commands, then shows you what it did. Its state never touches your repository,
+and it talks to any OpenAI-compatible provider or to Ollama.
 
-- **Tools with an intent.** Every call carries a short phrase saying why, shown next to
-  the result and kept in the context.
-- **A sandbox, not a shell.** `run_bash` accepts one allow-listed command and no shell
-  metacharacters; file tools refuse to leave the project root.
-- **Edits that are easy to drive.** `edit_file` replaces literal text, so there are no
-  diff headers and no line counts to get wrong; a diff the user pasted is applied verbatim.
-- **Verified writes.** `edit_file` writes through a temp file and reads it back
-  byte-for-byte before reporting success.
+- **A sandbox, not a shell.** `run_bash` takes one allow-listed command and no shell
+  metacharacters; every file tool refuses to leave the project root.
+- **Verified writes.** `edit_file` replaces literal text — no diff headers, no line
+  counts to get wrong — and reads the file back byte-for-byte before reporting success.
+  A diff you pasted is applied verbatim.
+- **Sessions that stay cheap.** The request prefix never changes between calls, so the
+  prompt cache is hit on every turn after the first: **98.8% cached** across 201
+  requests in a real half-hour session. [The numbers](#what-it-costs).
 - **A context budget it manages.** Usage is estimated per call, compaction is announced
   before it runs, and the tail of the conversation stays verbatim.
+- **Tools with an intent.** Every call carries a short phrase saying why, shown next to
+  the result and kept in the context.
 - **Three intent modes.** `chat` reads only, `design` also writes the tracking files,
   `work` is unrestricted. `Tab` walks the ring.
 - **Skins, per project.** `/skins` saves a palette and a few presentation details as
@@ -35,10 +37,11 @@ on the host, because the agent runs in a container. Pin a release with
 `MONCHO_REF=v0.1.1`; install elsewhere with `MONCHO_HOME=/opt/moncho`.
 
 **To upgrade, run the same command again.** A later `--ref` is installed *beside* the
-version you have (a session is pinned to the build that wrote it, so the older tree is kept
-and stays reachable with `moncho-cli --version`), and the new one becomes the default: the
-`moncho-cli` on your `PATH`, the code baked into `moncho-agent:` and the payload mounted in
-the container all follow it. Re-running with the same ref replaces that tree in place.
+version you have (a session is pinned to the build that wrote it, so the older tree is
+kept and stays reachable with `moncho-cli --version`), and the new one becomes the
+default: the `moncho-cli` on your `PATH`, the code baked into `moncho-agent:` and the
+payload mounted in the container all follow it. Re-running with the same ref replaces
+that tree in place.
 
 Then, in any project directory:
 
@@ -68,6 +71,29 @@ inside the container**, and writes `./.env.moncho` only once it answers. Set the
 `LOG_LEVEL`) sit beside them. A generic `.env` is deliberately ignored, so a project's own
 credentials never become the agent's provider. The full table is in
 [USAGE.md](USAGE.md#configuration).
+
+## What it costs
+
+A long session stays affordable because the request prefix never changes: the prompt
+cache is hit on every turn after the first. These are the provider's own numbers, read
+from the OpenRouter dashboard after real sessions.
+
+| Session | Requests | Tokens | Cached |
+| ------- | -------- | ------ | ------ |
+| Half an hour | 201 | 28.7M | **98.8%** |
+| One hour | 526 | 79.1M | **98.1%** |
+| Three hours | 1k+ | 170M | **96%** |
+
+![The OpenRouter dashboard after half an hour: 201 requests, 28.7M tokens, a 98.8% cache hit rate](docs/metrics/screenshots/cache-hit-rate-half-hour.png)
+
+![The OpenRouter dashboard after one hour: 526 requests, 79.1M tokens, a 98.1% cache hit rate](docs/metrics/screenshots/cache-hit-rate-one-hour.png)
+
+![The OpenRouter dashboard after three hours: over 1k requests, 170M tokens, a 96% cache hit rate](docs/metrics/screenshots/cache-hit-rate-three-hours.jpeg)
+
+A compacted session shows the same accounting in the transcript, with the summary chunk
+in place of the block it replaced — the conversation above it is gone, its essence is not.
+
+![A transcript where the older share of the conversation has been replaced by one summary chunk](docs/metrics/memento-you-have-been-previously-compacted.jpeg)
 
 ## Measuring the agent
 
@@ -139,32 +165,6 @@ for the contract and [demos/README.md](demos/README.md) for a run-through.
 | [docs/README.md](docs/README.md) | The behavioural contract: one spec per capability |
 | [tests/README.md](tests/README.md) | The proof: one suite per capability |
 | [bench/README.md](bench/README.md) | The bench framework: measuring the agent on SWE-bench Lite, and the host it needs |
-
-## What it costs
-
-The numbers below are the provider's own accounting for a real session, read from the
-OpenRouter dashboard. The cache-hit rate is the reason a long session stays affordable:
-the request prefix never changes between calls, so the prompt cache is hit on every
-turn after the first.
-
-### Half an hour — 201 requests, 28.7M tokens, 98.8% cached
-
-![The OpenRouter dashboard after half an hour: 201 requests, 28.7M tokens, a 98.8% cache hit rate](docs/metrics/screenshots/cache-hit-rate-half-hour.png)
-
-### One hour — 526 requests, 79.1M tokens, 98.1% cached
-
-![The OpenRouter dashboard after one hour: 526 requests, 79.1M tokens, a 98.1% cache hit rate](docs/metrics/screenshots/cache-hit-rate-one-hour.png)
-
-### Three hours — over 1k requests, 170M tokens, 96% cached
-
-![The OpenRouter dashboard after three hours: over 1k requests, 170M tokens, a 96% cache hit rate](docs/metrics/screenshots/cache-hit-rate-three-hours.jpeg)
-
-### What a compacted session looks like
-
-The same accounting appears in the transcript, with the summary chunk in place of the
-block it replaced — the conversation above it is gone, its essence is not.
-
-![A transcript where the older share of the conversation has been replaced by one summary chunk](docs/metrics/memento-you-have-been-previously-compacted.jpeg)
 
 ## The three realms
 

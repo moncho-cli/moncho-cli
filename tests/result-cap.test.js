@@ -57,7 +57,15 @@ function fakeStore() {
 // ---------------------------------------------------------------------------
 
 test('normalizeModelResultCap keeps a positive integer and turns the off spellings off', () => {
-  assert.equal(MODEL_RESULT_MAX_CHARS, MODEL_RESULT_MAX_CHARS_DEFAULT, 'the env is unset, so the default holds');
+  // The constant is the configured ceiling when the variable names a usable one, and the
+  // default when it is unset or unusable — the same rule `normalizeModelResultCap` applies
+  // to a value handed to it. Asserting equality with the default would fail for anyone who
+  // configured the ceiling, which is a supported thing to do.
+  assert.equal(
+    MODEL_RESULT_MAX_CHARS,
+    normalizeModelResultCap(process.env.MODEL_RESULT_MAX_CHARS, MODEL_RESULT_MAX_CHARS_DEFAULT),
+    'MODEL_RESULT_MAX_CHARS is the configured ceiling, or the default when the variable is unusable'
+  );
   assert.equal(MODEL_RESULT_MAX_CHARS_DEFAULT, 100000, 'the shipped default');
 
   assert.equal(normalizeModelResultCap(undefined, 500), 500, 'unset falls back');

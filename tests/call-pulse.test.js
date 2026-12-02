@@ -36,7 +36,15 @@ import {
  */
 
 test('normalizePulseLimit defaults to 30 and refuses what is not a positive integer', () => {
-  assert.equal(PULSE_LIMIT, PULSE_LIMIT_DEFAULT, 'the env is unset, so the default holds');
+  // The constant is read from the environment once, at import: a usable `PULSE_LIMIT` is
+  // honoured and only an unusable one falls back — the same rule `normalizePulseLimit`
+  // states for a value handed to it. Asserting equality with the default would fail for
+  // anyone who configured the limit, which is a supported thing to do.
+  assert.equal(
+    PULSE_LIMIT,
+    normalizePulseLimit(process.env.PULSE_LIMIT, PULSE_LIMIT_DEFAULT),
+    'PULSE_LIMIT is the configured value, or the default when the variable is unusable'
+  );
   assert.equal(PULSE_LIMIT_DEFAULT, 30, 'the backlog asks for a default of 30');
   assert.equal(normalizePulseLimit(undefined), 30);
   assert.equal(normalizePulseLimit(''), 30);
@@ -87,9 +95,22 @@ test('formatPulseWrapUpMessage tells the model itself it is over budget', () => 
 });
 
 test('normalizePulseFailLimit keeps the failure limit strictly above the wrap-up limit', () => {
-  assert.equal(PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT, 'the env is unset, so the default holds');
+  // Same rule as the wrap-up limit: the constant is the configured value when it is
+  // usable, and the default when it is not.
+  assert.equal(
+    PULSE_FAIL_LIMIT,
+    normalizePulseLimit(process.env.PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT),
+    'PULSE_FAIL_LIMIT is the configured value, or the default when the variable is unusable'
+  );
   assert.equal(PULSE_FAIL_LIMIT_DEFAULT, 45, 'the failure limit defaults to 45');
-  assert.ok(PULSE_FAIL_LIMIT > PULSE_LIMIT, 'the failure limit is above the wrap-up limit');
+  // The ordering is guaranteed where the pulse is *built*, not at module load: the constant
+  // is the raw configuration, so what has to clear the wrap-up limit is the value
+  // `createTaskPulse` ends up with. Comparing the constants would fail for a configuration
+  // that set only `PULSE_LIMIT`, which the normaliser is there to absorb.
+  assert.ok(
+    normalizePulseFailLimit(PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT, PULSE_LIMIT) > PULSE_LIMIT,
+    'the failure limit a pulse is built with is above the wrap-up limit'
+  );
 
   assert.equal(normalizePulseFailLimit(60), 60, 'a usable value is kept');
   assert.equal(normalizePulseFailLimit('abc'), 45, 'an unusable value falls back to the default');
