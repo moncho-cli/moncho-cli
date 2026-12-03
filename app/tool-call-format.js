@@ -14,9 +14,56 @@ import { getIntentFromRaw, parseToolArgs } from '../utils/tool-schema.js';
  */
 
 /**
+ * Longest a rendered string argument may be before it is reported by size.
+ */
+const ARG_STRING_MAX = 150;
+/** Longest a rendered structured argument may be before it collapses to its shape. */
+const ARG_STRUCTURED_MAX = 200;
+/** How deep a structured argument is rendered before it collapses to its shape. */
+const ARG_MAX_DEPTH = 2;
+
+/**
+ * One argument value as text: a string as it is (until `ARG_STRING_MAX`), a
+ * number/boolean/null/undefined verbatim, an array or object rendered item by
+ * item.
+ *
+ * The one thing this must never do is print the JavaScript coercion
+ * `[object Object]` — a parameter the model sent (an `update_task`'s `steps`, an
+ * `investigate`'s `questions`) has to read as what it held, not as "some object".
+ * A value too long or too deep collapses to its **shape** (`array(3)`,
+ * `object(2)`) rather than to a mystery, so the row always says what was sent.
+ */
+function formatArgValue(value, depth) {
+  if (typeof value === 'string') {
+    return value.length <= ARG_STRING_MAX ? value : `string(${value.length} chars)`;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return `${value}`;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'array(0)';
+    if (depth >= ARG_MAX_DEPTH) return `array(${value.length})`;
+    const rendered = value.map((item) => formatArgValue(item, depth + 1)).join(', ');
+    return rendered.length <= ARG_STRUCTURED_MAX ? `[${rendered}]` : `array(${value.length})`;
+  }
+
+  if (typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (keys.length === 0) return 'object(0)';
+    if (depth >= ARG_MAX_DEPTH) return `object(${keys.length})`;
+    const rendered = keys.map((key) => `${key}: ${formatArgValue(value[key], depth + 1)}`).join(', ');
+    return rendered.length <= ARG_STRUCTURED_MAX ? `{ ${rendered} }` : `object(${keys.length})`;
+  }
+
+  return `${value}`;
+}
+
+/**
  * Compact, readable summary of a call's arguments: a short string is shown as it
- * is, a long one becomes `string(N chars)`, numbers and booleans verbatim, and
- * anything structured collapses to `[object Object]`.
+ * is, a long one becomes `string(N chars)`, numbers and booleans verbatim, and an
+ * array or object is rendered item by item (or by its shape when too large), never
+ * the JavaScript coercion `[object Object]`.
  */
 export function formatArgs(args) {
   if (typeof args === 'string') {
@@ -26,15 +73,7 @@ export function formatArgs(args) {
   if (typeof args === 'object' && args !== null) {
     const parts = [];
     for (const [key, value] of Object.entries(args)) {
-      let displayValue;
-      if (typeof value === 'string') {
-        displayValue = value.length <= 150 ? value : `string(${value.length} chars)`;
-      } else if (typeof value === 'number' || typeof value === 'boolean') {
-        displayValue = `${value}`;
-      } else {
-        displayValue = '[object Object]';
-      }
-      parts.push(`${key}: ${displayValue}`);
+      parts.push(`${key}: ${formatArgValue(value, 0)}`);
     }
     return parts.join(', ');
   }

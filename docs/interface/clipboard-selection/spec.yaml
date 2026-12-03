@@ -63,7 +63,7 @@ code:
   - path: app/cell-width.js
     symbols: [graphemes, graphemeWidth]
   - path: app/keyboard-ownership.js
-    symbols: [claimKeyboard, releaseKeyboard, releaseKeyboardLater, unlockMouse, keyboardHeld]
+    symbols: [claimKeyboard, releaseKeyboard, releaseKeyboardLater, unlockMouse, keyboardHeld, gateKeysForEvent]
   - path: app/content-modal.js
     symbols: [openContentModal]
 tests:

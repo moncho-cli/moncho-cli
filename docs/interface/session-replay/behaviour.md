@@ -58,6 +58,25 @@ produced it — and the module is the *inverse* pair of
 `formatToolResultChunk()`/`parseToolChunk()`, so a chunk written by the loop is
 unwrapped by the replay.
 
+## A structured argument names what it holds
+
+The arguments on that `-> Calling <name>(<args>)` line are summarised by
+`formatArgs()`. A scalar is shown as it is (a long string collapses to
+`string(N chars)`), and an **array or object** is rendered item by item — an
+`edit_file`'s `edits`, an `update_task`'s `steps` — down to a bounded depth, with a
+value past that budget collapsing to its **shape** (`array(3)`, `object(2)`) rather
+than to a mystery.
+
+- The one thing the row must never print is the JavaScript coercion
+  `[object Object]`: a parameter the model sent has to read as what it held, not as
+  "some object", because the row is what the reader scans for the calls they care
+  about (`docs/interface/conversation-colors`).
+- The summary is **display only**. The model still receives the arguments verbatim
+  in the request and the session file keeps them; the row is composed for the two
+  front ends, and the live loop and the replay both reach it through
+  `formatCallLines()`, so a resumed conversation reads its arguments exactly as the
+  live one did.
+
 ## Driving a front end
 
 `renderReplay(ops, { log, logProse, logBlock })` renders the operations:

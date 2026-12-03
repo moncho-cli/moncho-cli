@@ -1,7 +1,7 @@
 import { isInterruptKey, isTabKey, isShiftTabKey } from '../utils/keys.js';
 import {
   claimKeyboard, releaseKeyboardLater, keyboardHeldBy, KEYBOARD_OWNER_MODAL,
-  KEYBOARD_OWNER_EVENT,
+  KEYBOARD_OWNER_EVENT, gateKeysForEvent,
 } from './keyboard-ownership.js';
 
 /**
@@ -60,7 +60,18 @@ export function bindKeys({
     // the modal and leaves the running turn alone, and Tab moves the modal's focus
     // instead of cycling the session mode. Before the lease existed, both happened at
     // once: Escape aborted the very turn the modal was a part of.
-    if (keyboardHeldBy(KEYBOARD_OWNER_MODAL)) return false;
+    //
+    // The key is nonetheless **gated for this event**. A viewer modal gives the mouse
+    // back by clearing `screen.lockKeys` (`unlockMouse()`), and that is the same flag
+    // blessed's key dispatcher reads — so with the flag down a keystroke falls through
+    // to the focused input box and is typed into a prompt hidden behind the modal (a
+    // tab byte included: `\x09` is not a byte textarea excludes). Raising the flag for
+    // the event keeps the key out of the box below — the modal's own program listener
+    // has already answered it — while the mouse stays free.
+    if (keyboardHeldBy(KEYBOARD_OWNER_MODAL)) {
+      gateKeysForEvent({ screen });
+      return true;
+    }
     if (isInterruptKey(ch, key)) {
       lockOnce();
       if (typeof onInterrupt === 'function') onInterrupt();

@@ -34,6 +34,7 @@ tests:
       - "the label names the document and its position, and the hint names the keys"
       - "the modal shows the document verbatim and closes on Escape"
       - "the modal cycles between documents and keeps the keyboard lease"
+      - "an open viewer keeps the keys out of the input box beneath it"
       - "the modal resolves null when there is nothing to show"
       - "an open viewer follows the files, repainting only when the bytes change"
       - "a drag inside the viewer copies the selected document text"

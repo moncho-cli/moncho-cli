@@ -184,6 +184,35 @@ export function unlockMouse({ screen = null } = {}) {
   return true;
 }
 
+/**
+ * Gate **keys** for one event, without disturbing the mouse.
+ *
+ * `screen.lockKeys` is one switch over two input channels (see `unlockMouse()`), so a
+ * viewer modal that frees the mouse cannot rely on it to keep keys out of the input box
+ * beneath: the flag is cleared, and blessed's key dispatcher no longer returns early, so
+ * a keystroke falls through to the focused widget and is typed into a prompt hidden
+ * behind the modal.
+ *
+ * This raises the flag for the duration of the event — so blessed's own dispatcher skips
+ * the focused widget — and restores the **exact** value it had on the microtask, which is
+ * the modal's mouse-free state. It is deliberately **not** a lease: the lease ledger
+ * belongs to claims and restores a remembered lock only when the last lease goes, which
+ * is the wrong answer here (it would leave the screen locked and the mouse dead). This is
+ * one event's gate and nothing more.
+ *
+ * @param {object} [options]
+ * @param {object} [options.screen] the blessed screen whose key dispatch is gated
+ * @param {Function} [options.defer] the scheduler, injectable for a test
+ * @returns {boolean} whether the gate was raised
+ */
+export function gateKeysForEvent({ screen = null, defer = queueMicrotask } = {}) {
+  if (!screen) return false;
+  const before = screen.lockKeys === true;
+  screen.lockKeys = true;
+  defer(() => { screen.lockKeys = before; });
+  return true;
+}
+
 /** The labels of every live lease. */
 export function keyboardHolders() {
   return [...leases].map((token) => token.label);

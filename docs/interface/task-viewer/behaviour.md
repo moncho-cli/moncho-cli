@@ -66,6 +66,14 @@ remembering the session folder.
   can be spliced into a line while what is drawn stays the file's own bytes, and the modal
   takes the keyboard as a lease but **gives the mouse back** (`unlockMouse()`), because
   blessed gates both input channels behind the one `lockKeys` flag.
+- **The keys still stay out of the box beneath.** Giving the mouse back clears
+  `screen.lockKeys`, which is the same flag blessed's *key* dispatcher reads, so without
+  a second gate a keystroke — a `tab` byte included, since `\x09` is not a byte the
+  widget excludes — fell through to the focused input box and was typed into a prompt
+  hidden behind the modal. The host therefore raises the flag for the **one event** it
+  sees while a modal holds the keyboard (`gateKeysForEvent()`), which restores the exact
+  value it had on the microtask: the modal's own program listener has already answered
+  the key, the box beneath stays empty, and the mouse is free again immediately.
 - A front end with no screen (the line CLI, a bare tool call) gets the documents as plain
   lines instead, so `/task` is never a no-op.
 

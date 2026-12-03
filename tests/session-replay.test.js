@@ -12,6 +12,7 @@ import {
   reloadConversation,
 } from '../app/session-replay.js';
 import { createSessionRecorder } from '../app/session-recorder.js';
+import { formatCallLines } from '../app/tool-call-format.js';
 import { sessionsCommand, createDefaultCommands, runCommand } from '../app/commands.js';
 import { writeSession, loadSession } from '../utils/session-store.js';
 import { createCommandRegistry } from '../app/commands.js';
@@ -133,6 +134,57 @@ test('the tool name is recovered from the call the result answers', () => {
     '\n  [grep Output] (intent: search) ✓',
     '\n  [blob Output] (intent: read) ✓',
   ], 'each block sits next to the call it answers, in call order');
+});
+
+test('a structured tool argument names what it holds, never [object Object]', () => {
+  // A call whose parameter is an array or an object (an edit's `edits`, an
+  // `update_task`'s `steps`) must read as what was sent. The old formatter only
+  // knew scalars and collapsed every structure to the JavaScript coercion
+  // `[object Object]`, so a row a reader scans said nothing about the call.
+  const chunks = [
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{
+        id: 'e',
+        function: {
+          name: 'edit_file',
+          arguments: JSON.stringify({
+            path: 'app/tui.js',
+            edits: [{ search: 'old', replace: 'new' }],
+            intent: 'rename the helper',
+          }),
+        },
+      }],
+    },
+    { role: 'tool', tool_call_id: 'e', content: 'intent: rename the helper\nok' },
+  ];
+
+  const calling = replayChunks(chunks).ops.find((op) => /-> Calling edit_file/.test(op.text));
+  assert.ok(calling, 'the call is rendered');
+  assert.doesNotMatch(calling.text, /\[object Object\]/, 'a structured argument is never stringified blindly');
+  assert.match(calling.text, /edits: \[.*search: old.*replace: new.*\]/, 'the array names its items');
+
+  // The same row shape, from the live formatter both front ends share.
+  const row = formatCallLines({
+    name: 'update_task',
+    args: { action: 'start', item: 'do the thing', steps: ['one', 'two'] },
+    intent: 'begin',
+  }).join('\n');
+  assert.doesNotMatch(row, /\[object Object\]/);
+  assert.match(row, /steps: \[one, two\]/, 'a list of strings reads as its items');
+
+  // A structure too deep or too long falls back to its *shape*, never to a mystery.
+  // A three-level object renders its keys down to the depth budget, then the deepest
+  // value that would exceed it collapses to its shape.
+  assert.match(
+    formatCallLines({ name: 'x', args: { deep: { a: { b: { c: 1 } } } }, intent: 'i' }).join('\n'),
+    /deep: \{ a: \{ b: object\(1\) \} \}/,
+  );
+  assert.match(
+    formatCallLines({ name: 'x', args: { many: Array.from({ length: 40 }, (_, i) => `item-${i}`) }, intent: 'i' }).join('\n'),
+    /many: array\(40\)/,
+  );
 });
 
 test('a chunk list that does not match a live session still replays', () => {

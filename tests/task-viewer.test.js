@@ -161,6 +161,54 @@ test('the modal cycles between documents and keeps the keyboard lease', async ()
   });
 });
 
+test('an open viewer keeps the keys out of the input box beneath it', async () => {
+  // The viewer gives the mouse back (`unlockMouse()`) and that clears `screen.lockKeys`,
+  // the very flag blessed's key dispatcher reads — so without its own gate a keystroke
+  // fell through to the focused input box and was typed into a prompt hidden behind the
+  // modal. A tab byte did too (`\x09` is not a byte textarea excludes).
+  await withTui(async (tui) => {
+    tui.question('> ');
+    await flush();
+
+    const opening = openContentModal({
+      screen: tui.screen,
+      documents: [{ name: 'task.md', text: 'alpha\nbravo\ncharlie' }],
+      refresh: tui.refresh,
+    });
+    await flush();
+
+    const box = tui.screen.children.at(-2);
+    const key = (ch, name) => tui.screen.program.emit('keypress', ch, { name, full: name });
+
+    // The bytes a real terminal sends for a tab and for typed text.
+    key('\t', 'tab');
+    key('x', 'x');
+    key(' ', 'space');
+    key(null, 'down');
+    await flush();
+
+    assert.equal(tui.inputBox.getValue(), '', 'no key reaches the box beneath the modal');
+
+    // The modal's own keys still work: tab cycles its documents.
+    const two = openContentModal({
+      screen: tui.screen,
+      documents: [{ name: 'a', text: 'alpha' }, { name: 'b', text: 'bravo' }],
+      refresh: tui.refresh,
+    });
+    await flush();
+    const second = tui.screen.children.at(-2);
+    assert.match(second.getContent(), /alpha/);
+    key('\t', 'tab');
+    assert.match(second.getContent(), /bravo/, 'tab still cycles the viewer');
+    assert.equal(tui.inputBox.getValue(), '', 'and still does not reach the box');
+
+    second.close?.('escape');
+    await two;
+    box.close?.('escape');
+    await opening;
+  });
+});
+
 test('the modal resolves null when there is nothing to show', async () => {
   const result = await openContentModal({ screen: null, documents: [] });
   assert.equal(result, null);

@@ -33,6 +33,7 @@ tests:
       - "replayChunks() rebuilds the dialogue the live loop had written"
       - a carried user chunk replays as the user echo it was
       - "the tool name is recovered from the call the result answers"
+      - "a structured tool argument names what it holds, never [object Object]"
       - "a chunk list that does not match a live session still replays"
       - "a failed tool result keeps its error marker out of the body"
       - "renderReplay() drives a block-aware front end and a plain one"
