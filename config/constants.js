@@ -53,6 +53,32 @@ function toUserAgent(value) {
 export const USER_AGENT = toUserAgent(process.env.MONCHO_USER_AGENT);
 
 /**
+ * Whether a provider call carries the conversation's **session-affinity** header.
+ *
+ * A provider that caches a prompt prefix bills the cached share at a discount, but only if
+ * every call of one conversation reaches the same upstream — and on a gateway such as
+ * OpenRouter, which may route each request to a different backend, that is not free. Sending
+ * a stable per-conversation key (`api/ollama.js#buildHeaders`) pins the conversation to one
+ * provider and turns the cache into a hit.
+ *
+ * **On by default**, because the header is inert where it is not understood: OpenRouter reads
+ * `x-session-id`, and every other provider ignores a header it does not define — which is why
+ * it travels as a header rather than a body field. Turning it off is the escape hatch, for an
+ * install that wants its requests to stay byte-for-byte what they were before the header
+ * existed.
+ *
+ * Read **late**, like `chunkpactionEnabled()`: the suite flips it per case, while a
+ * production process never changes its environment mid-run.
+ */
+export function sessionAffinityEnabled() {
+  const raw = String(process.env.MONCHO_SESSION_AFFINITY ?? '').trim().toLowerCase();
+  // Only an explicit "no" turns it off. Unset and an unrecognised value both keep the
+  // default, so a typo cannot silently disable the header — the same rule every knob here
+  // follows, where the fallback is the documented default rather than the other branch.
+  return !['0', 'false', 'off', 'no', 'n'].includes(raw);
+}
+
+/**
  * A sampling temperature as a number, or `null` when the value cannot be used.
  *
  * `null` is a real answer here, not a failure: the temperature is **absent** from

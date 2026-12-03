@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { normalizeModelUsage } from './usage-stats.js';
 import { isStamp, normalizeStamps } from './chunk-stamps.js';
 import { normalizeItems } from './item-collapse.js';
@@ -36,6 +37,33 @@ export function sessionId(date = new Date()) {
     throw new SessionStoreError('INVALID_DATE', 'A valid Date is required to name a session.');
   }
   return at.toISOString().replace(/[:.]/g, '-');
+}
+
+/** How much of the session digest a provider is given: 32 hex characters (128 bits). */
+export const SESSION_AFFINITY_KEY_LENGTH = 32;
+
+/**
+ * The **affinity key** of a conversation: a short, opaque digest of where it lives.
+ *
+ * A provider that caches a prompt prefix decides its cache by *conversation*, not by
+ * request, so it needs one stable value per session. This is it, and it is deliberately a
+ * **digest** rather than the folder itself: the provider receives a fixed-length opaque token
+ * that reveals neither the timestamp nor the disk layout, while the same conversation hashes
+ * to the same key on every run — including after a resume.
+ *
+ * Truncated to `SESSION_AFFINITY_KEY_LENGTH` hex characters: 128 bits, far past what a
+ * collision between one install's sessions could reach, and well under the 256-character
+ * bound OpenRouter puts on the value.
+ *
+ * Pure, so the rule is provable on a string: no clock, no filesystem, no environment.
+ *
+ * @param {string} source the conversation's folder, or any stable string naming it
+ * @returns {string|null} the key, or `null` for an empty source
+ */
+export function sessionAffinityKey(source) {
+  const text = typeof source === 'string' ? source.trim() : '';
+  if (!text) return null;
+  return createHash('sha256').update(text).digest('hex').slice(0, SESSION_AFFINITY_KEY_LENGTH);
 }
 
 /** Normalise the caller's data into the on-disk shape. */

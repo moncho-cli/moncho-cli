@@ -9,6 +9,7 @@ import {
   parseSession,
   serializeSession,
   sessionId,
+  sessionAffinityKey,
   sessionModeState,
   sessionSkin,
   sessionChunks,
@@ -72,7 +73,7 @@ export const CONVERSATION_LOG_FILE = 'conversation.json';
  */
 export const CHUNKPACTION_FILE = 'chunkpaction.json';
 
-export { SESSION_FORMAT_VERSION, SessionStoreError, sessionId, formatSession, parseSession };
+export { SESSION_FORMAT_VERSION, SessionStoreError, sessionId, sessionAffinityKey, formatSession, parseSession };
 export { countRoles, serializeSession, sessionChunks, sessionStamps, sessionModeState, sessionSkin, sessionPlanContent, sessionTaskContent, sessionUsage };
 export { sessionItems };
 

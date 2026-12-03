@@ -14,12 +14,14 @@ summary: >
 code:
   - path: api/ollama.js
     symbols: [callOllama, projectLanguageGuidance, buildBody, buildHeaders, isOllamaProvider]
+  - path: utils/session-format.js
+    symbols: [sessionAffinityKey, SESSION_AFFINITY_KEY_LENGTH]
   - path: api/stream-reader.js
     symbols: [createLineSplitter, parseStreamLine, readStream]
   - path: api/provider-response.js
     symbols: [normalizeUsage, normalizeResponse]
   - path: config/constants.js
-    symbols: [BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, OLLAMA_MAX_TOKENS_DEFAULT, USER_AGENT, THINKING_FILE, detectProvider, describeModel, PROVIDER]
+    symbols: [BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, OLLAMA_MAX_TOKENS_DEFAULT, USER_AGENT, sessionAffinityEnabled, THINKING_FILE, detectProvider, describeModel, PROVIDER]
 tests:
   - path: tests/ollama-provider.test.js
     cases:
@@ -61,3 +63,13 @@ tests:
       - a blank or whitespace MONCHO_USER_AGENT reads as unset
       - a configured MONCHO_USER_AGENT is sent as the header, trimmed
       - every provider call carries the configured User-Agent header
+  - path: tests/session-affinity.test.js
+    cases:
+      - the affinity key is a fixed-length digest of the session folder
+      - the header is on by default and carries the digest of the registered session folder
+      - turning the knob off sends no header at all
+      - a resumed conversation keeps the key it had before
+      - no session registered means no header, even by default
+      - a sub-agent is pinned to its own conversation, not the orchestrator
+      - buildHeaders sends the key it is handed, and none when it is handed nothing
+      - the knob is on unless it is explicitly turned off

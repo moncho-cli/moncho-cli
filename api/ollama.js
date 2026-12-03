@@ -1,4 +1,4 @@
-import { BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, THINKING_FILE as THINKING_TARGET, FILE_LINE_LIMIT, USER_AGENT, maintainerMode } from '../config/constants.js';
+import { BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, THINKING_FILE as THINKING_TARGET, FILE_LINE_LIMIT, USER_AGENT, sessionAffinityEnabled, maintainerMode } from '../config/constants.js';
 import { logEvent } from '../utils/logger.js';
 import { maskMessages, maskSecrets } from '../utils/secret-mask.js';
 import { resolveProjectPath } from '../utils/path-safety.js';
@@ -7,6 +7,8 @@ import { normalizeResponse } from './provider-response.js';
 import { readStream } from './stream-reader.js';
 import { renderFileLineLimit, unresolvedPlaceholders } from '../utils/file-size-budget.js';
 import { providerThrottle, retryDelayMs, parseRetryAfter } from '../utils/provider-throttle.js';
+import { getSession } from '../utils/host.js';
+import { sessionDir, sessionAffinityKey } from '../utils/session-store.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -170,16 +172,52 @@ function isOpenAiCompatibleSurface(baseUrl = BASE_URL) {
 }
 
 /**
+ * The affinity key the conversation's calls carry, or `null` when there is nothing to send.
+ *
+ * A provider that caches a prompt prefix decides the cache by *conversation*, so it needs one
+ * stable value per session, and a gateway like OpenRouter reads it from a header
+ * (`x-session-id`). The value is a digest of where the conversation lives
+ * (`utils/session-format.js#sessionAffinityKey`), never the folder itself: the provider gets an
+ * opaque token that leaks neither the timestamp nor the disk layout, and a resumed
+ * conversation hashes to the same key it had before.
+ *
+ * Three ways to answer `null`, and each is deliberate:
+ *
+ *  - the knob was turned **off** (`config/constants.js#sessionAffinityEnabled`) — it is on by
+ *    default, so this is an install asking for its requests to stay as they were;
+ *  - nothing is registered (`utils/host.js#getSession`) — a bare call, a tool-level test, a
+ *    front end with no session at all;
+ *  - the session resolved to no folder — nothing to hash.
+ *
+ * A sub-agent owner names its own id (`utils/tracking-owner.js`), so a child's calls are
+ * pinned to the child's own conversation rather than the orchestrator's.
+ */
+function currentAffinityKey() {
+  if (!sessionAffinityEnabled()) return null;
+  const session = getSession();
+  if (!session || !session.id) return null;
+  // A session that resolved its own folder (a sub-agent owner, which nests under its parent)
+  // is used as-is; every other session derives one the way the tracking store does.
+  const folder = typeof session.folder === 'string' && session.folder
+    ? session.folder
+    : sessionDir(session.id, session.dir ? { dir: session.dir } : {});
+  return sessionAffinityKey(folder);
+}
+
+/**
  * The headers a provider request carries: JSON, the configured `User-Agent` when one is
  * set, and the bearer token when an API key is configured. The user agent is **opt-in**
  * (`config/constants.js#USER_AGENT`), so an install that never set it sends no header of
  * its own. The parameter defaults to the configured value so the rule is a pure function
- * the tests can drive, mirroring `buildBody(..., baseUrl = BASE_URL)`.
+ * the tests can drive, mirroring `buildBody(..., baseUrl = BASE_URL)`. The session-affinity
+ * header is the second opt-in: `x-session-id` is sent only when a key is handed over, which
+ * `currentAffinityKey()` does for a conversation and no other caller does at all.
  */
-export function buildHeaders(userAgent = USER_AGENT) {
+export function buildHeaders(userAgent = USER_AGENT, sessionKey = null) {
   const headers = { "Content-Type": "application/json" };
   if (userAgent) headers["User-Agent"] = userAgent;
   if (API_KEY) headers["Authorization"] = `Bearer ${API_KEY}`;
+  if (sessionKey) headers["x-session-id"] = sessionKey;
   return headers;
 }
 
@@ -256,6 +294,11 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
   // whose first line is the tool boundary (`app/tool-batch.js#modelFacingResult`).
   ollamaMessages.push(...maskMessages(messages));
 
+  // One key for the whole call, resolved once: the conversation cannot change between the
+  // attempts of a single request, and a retry must carry the same key or it would land on a
+  // different provider than the attempt it is retrying (`currentAffinityKey`).
+  const affinityKey = currentAffinityKey();
+
   const maxRetries = 3;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -270,7 +313,7 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
         // Non-streaming call
         const response = await fetch(BASE_URL, {
           method: "POST",
-          headers: buildHeaders(),
+          headers: buildHeaders(USER_AGENT, affinityKey),
           body: JSON.stringify(buildBody(ollamaMessages, tools, false)),
           signal,
         });
@@ -307,7 +350,7 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
         // Streaming call with thinking capture
         const response = await fetch(BASE_URL, {
           method: "POST",
-          headers: buildHeaders(),
+          headers: buildHeaders(USER_AGENT, affinityKey),
           body: JSON.stringify(buildBody(ollamaMessages, tools, true)),
           signal,
         });

@@ -49,6 +49,31 @@ implementation is linked below.
   whitespace-only value reads as **unset** — an empty header is not a request anyone means
   to send. The same variable names the program to `web_fetch` (`docs/agent/web-fetch`).
 
+## Session affinity
+
+- A conversation may name itself to the provider so that every call of it lands on the
+  same upstream. A **gateway** such as OpenRouter routes each request independently, and a
+  provider that caches a prompt prefix bills the cached share at a discount — so a stable
+  per-conversation key is what turns that cache into a hit instead of a lottery
+  (`api/ollama.js#buildHeaders`, `api/ollama.js#currentAffinityKey`).
+- The value is sent as the **`x-session-id` header**, and it is a **digest of the session
+  folder** rather than the folder itself (`utils/session-format.js#sessionAffinityKey`):
+  the provider receives a fixed-length opaque token that reveals neither the start time
+  nor the disk layout, while the same conversation hashes to the same key on every run —
+  a resume included, because the folder it resumes into is the one it hashed.
+- A **header**, not a body field, and that is the whole of the compatibility argument: an
+  unknown header is ignored by every provider that does not define one, while an unknown
+  body field can be refused outright by a strict OpenAI-compatible endpoint. So the same
+  request is meaningful to OpenRouter and harmless everywhere else.
+- It is **on by default**: `MONCHO_SESSION_AFFINITY`
+  (`config/constants.js#sessionAffinityEnabled`) sends the header, and turning it off is the
+  escape hatch — `0`, `false`, `off`, `no` or `n` — for an install that wants its requests to
+  stay byte-for-byte what they were before the header existed. The header is **inert where it
+  is not understood**, which is what makes a default in this direction the safe one.
+- With the header **off**, or with no session registered at all (a bare call, a tool-level
+  suite), the key is absent. A **sub-agent** names its own conversation, so a child's calls
+  are pinned to the child rather than to the orchestrator's session
+
 ## Responses
 
 - Responses from both shapes are **normalised** to
