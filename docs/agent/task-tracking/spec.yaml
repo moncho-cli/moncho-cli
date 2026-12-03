@@ -7,9 +7,9 @@ summary: >
   (agent/sessions/<id>/task.md and implementation_plan.md), written in one canonical
   shape — title, "status:" line, one column-0 "- [ ]" section — by the single tool
   that authors them. update_task selects exactly one item by index or unique
-  substring and drives the loop: list progress, start an item, tick one verified
-  plan step, mark the item done and reset the plan for the next one; the plan moves
-  as soon as a step is proven. Ambiguous or unknown selections are refused without
+  substring and drives the loop: list progress, start an item, append the items a
+  conversation agrees on, tick one verified plan step, mark the item done and reset
+  the plan for the next one; the plan moves as soon as a step is proven. Ambiguous or unknown selections are refused without
   touching either file, both files are written through verified atomic writes, and
   the writers that are not update_task stay out of the way: a design session authors
   its pair through write_plan_md / edit_plan_md (utils/tracking-draft.js), which take
@@ -26,7 +26,7 @@ code:
   - path: utils/tracking-step.js
     symbols: [refusal, completeStep]
   - path: tools/update_task.js
-    symbols: [parseTaskItems, readTaskStatus, findTaskItem, markItemDone, nextPendingItem, renderPlan, definition, execute]
+    symbols: [parseTaskItems, readTaskStatus, parseNewItems, findTaskItem, markItemDone, nextPendingItem, renderPlan, definition, execute]
   - path: tools/write_file.js
     symbols: [definition, execute]
   - path: utils/tracking-draft.js
@@ -91,6 +91,8 @@ tests:
       - update_task marks an item done, advances, and resets the plan
       - update_task refuses ambiguous or unknown items without touching the files
       - update_task reports a done task when nothing is pending
+      - update_task add appends items, in order, and leaves the plan and the item in flight alone
+      - update_task add takes a single item, and refuses a call that names none
   - path: tests/task-plan-progress.test.js
     cases:
       - parsePlanSteps reads the checkbox syntax of the plan

@@ -20,7 +20,7 @@ import { TOOL_GUARD_REFUSAL } from './tool-guard.js';
  * | mode | may read | may write |
  * | ---- | -------- | --------- |
  * | `chat` | the read-only set | no tool: its own session record is the host's |
- * | `design` | the read-only set, plus `update_task` | its own `task.md` / `implementation_plan.md`, through `write_plan_md` / `edit_plan_md` |
+ * | `design` | the read-only set, plus `update_task` | its own `task.md` / `implementation_plan.md`, through `write_plan_md` / `edit_plan_md` — and never `update_task`'s `complete`, which crosses an item out |
  * | `work` | everything | everything |
  *
  * **A `design` session writes through tools that take no path.** That is the load-bearing
@@ -77,6 +77,21 @@ export const READ_ONLY_TOOLS = Object.freeze(['read_file', 'hint_file', 'blob', 
  */
 export const TRACKING_TOOLS = Object.freeze(['update_task']);
 
+/**
+ * The actions of a tracking tool a `design` session may **not** take.
+ *
+ * A design session **authors** the checklist: it appends the work a conversation agrees on
+ * and prunes what was dropped. Crossing an item out is not authoring — it is the record of
+ * work *done*, and keeping that record is the whole job of `work`. So `complete` is refused
+ * here by *action* rather than by tool: `update_task` stays offered (the rest of its actions
+ * are the mode's own job) and one action of it does not. That is why the rule lives in the
+ * gate below rather than in the tool list, which can only refuse a tool whole.
+ *
+ * The table is keyed by tool name, so a second tracking tool would declare its own refused
+ * actions instead of growing a condition inside `refusalForMode`.
+ */
+export const DESIGN_REFUSED_ACTIONS = Object.freeze({ update_task: Object.freeze(['complete']) });
+
 /** The two files a `design` session may write, as the documents are named. */
 export const DESIGN_WRITABLE_FILES = Object.freeze(['task.md', 'implementation_plan.md']);
 
@@ -128,6 +143,20 @@ function callPath(call) {
   return call?.args?.path ?? call?.function?.arguments?.path;
 }
 
+/** The parsed arguments of a call, from either accepted call shape. */
+function callArgs(call) {
+  const args = call?.args ?? call?.function?.arguments;
+  if (args && typeof args === 'object') return args;
+  if (typeof args === 'string') {
+    try {
+      return JSON.parse(args);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /** The tool name a tool *definition* declares (the shape `utils/tool-loader.js` builds). */
 function toolName(tool) {
   return String(tool?.function?.name ?? tool?.name ?? '');
@@ -159,7 +188,20 @@ export function refusalForMode(mode, call, name = callName(call)) {
   }
 
   // Design: the tracking loop and the mode's own two path-free writers, nothing else.
-  if (TRACKING_TOOLS.includes(name)) return null;
+  // The tracking tool is allowed but not every *action* of it: `complete` crosses an item
+  // out, which is the record of work done, so it is refused by action while the tool itself
+  // stays offered (`DESIGN_REFUSED_ACTIONS` above).
+  if (TRACKING_TOOLS.includes(name)) {
+    const action = callArgs(call)?.action;
+    const refusedActions = DESIGN_REFUSED_ACTIONS[name] || [];
+    if (typeof action === 'string' && refusedActions.includes(action)) {
+      return refuse(
+        `the session is in Design, which authors ${DESIGN_WRITABLE_FILES.join(' and ')} `
+        + `but never crosses an item out, so ${name} action ${JSON.stringify(action)} may not run`,
+      );
+    }
+    return null;
+  }
   if (DESIGN_WRITER_TOOLS.includes(name)) return null;
   if (DESTRUCTIVE_TOOLS.includes(name)) {
     return refuse(

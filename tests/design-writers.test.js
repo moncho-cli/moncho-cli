@@ -37,8 +37,20 @@ const FOLDER = `agent/sessions/${ID}`;
 /** Run one tool with parsed arguments, as the loader does. */
 const run = (execute, args) => execute(args).then((raw) => JSON.parse(raw));
 
-const register = () => registerSession({ id: ID }, null, null);
+/**
+ * Start a case from a known pair.
+ *
+ * A case that leaves a finished item behind would make the *next* one trip the erase guard
+ * (`AUTHORING_CANNOT_ERASE`) on its own opening write — the guard reads what is on disk, so
+ * the cases are order-dependent unless each begins from the same state.
+ */
+function startFresh(task = '# Task list\n\n## Items\n\n- [ ] item one\n- [ ] item two\n') {
+  register();
+  fs.mkdirSync(FOLDER, { recursive: true });
+  fs.writeFileSync(`${FOLDER}/task.md`, task, 'utf-8');
+}
 
+const register = () => registerSession({ id: ID }, null, null);
 test('normalizeTrackingKind names the two documents, or answers null', () => {
   // Both spellings a person uses: the kind and the file itself.
   for (const value of ['task', 'task.md', 'TASK', 'Task.md']) {
@@ -107,7 +119,7 @@ test('write_plan_md authors the session pair, and only there', async () => {
 });
 
 test('a draft is re-rendered, so a design session cannot leave a malformed document', async () => {
-  register();
+  startFresh('# Task list\n\nstatus: pending\n\n## Items\n\n- [x] second\n');
 
   // A bare list, no title, no status, no heading: exactly what a model drafts.
   const result = await run(writePlanExecute, {
@@ -138,14 +150,14 @@ test('edit_plan_md changes the document by literal search, and re-canonicalises 
   const result = await run(editPlanExecute, {
     file: 'plan',
     search: '- [ ] do the thing',
-    replace: '- [x] do the thing\n- [ ] then the next',
+    replace: '- [ ] do the thing\n- [ ] then the next',
   });
   assert.equal(result.status, 'success');
   assert.equal(result.replacements, 1);
   assert.equal(result.path, `${FOLDER}/implementation_plan.md`);
 
   const onDisk = readPlanContent();
-  assert.match(onDisk, /- \[x\] do the thing/);
+  assert.match(onDisk, /- \[ \] do the thing/);
   assert.match(onDisk, /- \[ \] then the next/);
   // The edit cannot leave a dialect behind: the result is re-rendered.
   assert.equal(validateTrackingFile(onDisk, { kind: 'plan' }).ok, true);
@@ -247,4 +259,100 @@ test('authorTrackingDraft and editTrackingDraft are the pure halves both tools c
   clearSession();
   assert.equal(JSON.parse(authorTrackingDraft({ kind: 'task', content: '' })).code, 'NO_SESSION');
   assert.equal(JSON.parse(editTrackingDraft({ kind: 'task', edits: [] })).code, 'NO_SESSION');
+});
+
+test('authoring a document never crosses an item out, so design cannot complete work', async () => {
+  // "A design session authors the checklist, Work crosses items out" (docs/interface/modes).
+  // Refusing `update_task` action "complete" in design is not enough on its own: a design
+  // session also owns these writers, and the canonical renderer writes `- [x]` for an item
+  // marked done — the very outcome the refusal exists to prevent. So the invariant lives
+  // here, at the write, where no tool can reach around it.
+  startFresh();
+  const before = readTaskContent();
+
+  // The draft marks an item done: refused, and the file is left exactly as it was.
+  const crossed = await run(writePlanExecute, {
+    file: 'task',
+    content: '# Task list\n\n## Items\n\n- [x] item one\n- [ ] item two\n',
+  });
+  assert.equal(crossed.status, 'error');
+  assert.equal(crossed.code, 'AUTHORING_CANNOT_COMPLETE');
+  assert.deepEqual(crossed.items, ['item one']);
+  assert.match(crossed.guidance, /update_task/);
+  assert.equal(readTaskContent(), before, 'a refused draft never touches the document');
+
+  // The same rule for the edit path, so the two writers cannot disagree.
+  const edited = await run(editPlanExecute, {
+    file: 'task',
+    edits: [{ search: '- [ ] item one', replace: '- [x] item one' }],
+  });
+  assert.equal(edited.code, 'AUTHORING_CANNOT_COMPLETE');
+  assert.equal(readTaskContent(), before);
+
+  // An item already done stays done: re-authoring is not a new completion, so a document
+  // carrying a finished item is stored rather than refused. Only a not-done -> done
+  // transition is refused, so `already finished` enters unchecked here and is crossed out
+  // by the one tool that does the work.
+  const grew = await run(writePlanExecute, {
+    file: 'task',
+    content: '# Task list\n\n## Items\n\n- [ ] item one\n- [ ] item two\n- [ ] already finished\n- [ ] a new idea\n',
+  });
+  assert.equal(grew.status, 'success');
+  assert.match(readTaskContent(), /- \[ \] a new idea/);
+
+  // Introducing a brand-new item that is *already* crossed out is still a completion, and
+  // it is refused too — "it was already done when I added it" is not a way around the rule.
+  const snuck = await run(writePlanExecute, {
+    file: 'task',
+    content: '# Task list\n\n## Items\n\n- [ ] item one\n- [x] done before it was written\n',
+  });
+  assert.equal(snuck.code, 'AUTHORING_CANNOT_COMPLETE');
+  assert.deepEqual(snuck.items, ['done before it was written']);
+  clearSession();
+});
+
+test('authoring a document never erases a finished item, so the record of work survives', async () => {
+  // The other half of the same invariant. A design session may prune the backlog — an
+  // unchecked item is a plan — but a *finished* item is the record of work done, and
+  // deleting it destroys that record with less trace than crossing it out.
+  startFresh('# Task list\n\n## Items\n\n- [ ] keep me\n- [ ] drop me\n- [x] already done\n');
+
+  // Pruning an UNCHECKED item is authoring, and it still works.
+  const pruned = await run(editPlanExecute, {
+    file: 'task',
+    edits: [{ search: '- [ ] drop me\n', replace: '' }],
+  });
+  assert.equal(pruned.status, 'success');
+  assert.doesNotMatch(readTaskContent(), /drop me/);
+  assert.match(readTaskContent(), /- \[x\] already done/, 'the finished record is untouched');
+
+  // Erasing a FINISHED item is refused, and the document is left as it was.
+  const kept = readTaskContent();
+  const erased = await run(editPlanExecute, {
+    file: 'task',
+    edits: [{ search: '- [x] already done\n', replace: '' }],
+  });
+  assert.equal(erased.status, 'error');
+  assert.equal(erased.code, 'AUTHORING_CANNOT_ERASE');
+  assert.deepEqual(erased.items, ['already done']);
+  assert.equal(readTaskContent(), kept, 'a refused erase never touches the document');
+
+  // The same rule through the authoring path, so the two writers cannot disagree.
+  const rewritten = await run(writePlanExecute, {
+    file: 'task',
+    content: '# Task list\n\n## Items\n\n- [ ] keep me\n',
+  });
+  assert.equal(rewritten.code, 'AUTHORING_CANNOT_ERASE');
+  assert.equal(readTaskContent(), kept);
+
+  // The rule is about *losing* a record, not about the syntax the marker uses: a document
+  // re-authored with its finished items intact is stored, however the rest of it changed.
+  const keptAll = await run(writePlanExecute, {
+    file: 'task',
+    content: '# Task list\n\n## Items\n\n- [ ] keep me\n- [x] already done\n- [ ] a new idea\n',
+  });
+  assert.equal(keptAll.status, 'success');
+  assert.match(readTaskContent(), /- \[ \] a new idea/);
+
+  clearSession();
 });

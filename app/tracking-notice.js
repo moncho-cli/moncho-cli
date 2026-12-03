@@ -55,6 +55,11 @@ export function formatTrackingUpdate(update = {}) {
     // chunk — but worded so it can never be mistaken for one.
     lines.push(`${TRACKING_NOTICE_PREFIX} ${TASK_FILE} · ${quoted(update.item)} FAILED (abandoned)`
       + (update.next ? ` — continuing with: ${quoted(update.next)}` : ' — checklist finished'));
+  } else if (action === 'add' && Array.isArray(update.added) && update.added.length > 0) {
+    // The checklist grew: the user watches the conversation, not the file, so the new work
+    // is announced where every other milestone is.
+    lines.push(`${TRACKING_NOTICE_PREFIX} ${TASK_FILE} · added ${plural(update.added.length, 'item')} — ${ratio(update.progress)} items`
+      + `: ${update.added.map(quoted).join(', ')}`);
   } else if (action === 'status') {
     lines.push(`${TRACKING_NOTICE_PREFIX} ${TASK_FILE} · status: ${String(update.status ?? '').trim() || 'pending'}`);
   } else if (action === 'start' && update.next) {

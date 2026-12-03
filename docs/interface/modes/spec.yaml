@@ -23,6 +23,12 @@ summary: >
   implementation_plan.md — only inside a session folder, since the pair belongs to a
   conversation — work is unrestricted, and a shell (run_bash, run_npm) is
   refused in chat and design because it cannot be scoped to two paths.
+  A design session authors its pair, and the checklist it authors is a *backlog*:
+  it appends the work a conversation agrees on and prunes what was dropped, but it
+  never crosses an item out — that record of work done is Work's, so update_task's
+  "complete" action is refused in design (DESIGN_REFUSED_ACTIONS) while the tool
+  itself stays offered, because the rule is about one action and the tool list can
+  only refuse a tool whole.
   A design session authors its pair through its own two writers,
   write_plan_md / edit_plan_md (utils/tracking-draft.js), which take no path at all:
   the call names only which document it means and the location comes from
@@ -53,9 +59,9 @@ code:
   - path: app/mode-controller.js
     symbols: [MODE_REFUSAL_KIND, createModeController]
   - path: app/mode-policy.js
-    symbols: [READ_ONLY_TOOLS, TRACKING_TOOLS, DESIGN_WRITABLE_FILES, DESIGN_WRITER_TOOLS, SCOPED_WRITER_TOOLS, DESTRUCTIVE_TOOLS, SHELL_TOOLS, WRITER_TOOLS, refusalForMode, toolsForMode, gateForMode]
+    symbols: [READ_ONLY_TOOLS, TRACKING_TOOLS, DESIGN_WRITABLE_FILES, DESIGN_WRITER_TOOLS, DESIGN_REFUSED_ACTIONS, SCOPED_WRITER_TOOLS, DESTRUCTIVE_TOOLS, SHELL_TOOLS, WRITER_TOOLS, refusalForMode, toolsForMode, gateForMode]
   - path: utils/tracking-draft.js
-    symbols: [TRACKING_KINDS, DEFAULT_TRACKING_KIND, normalizeTrackingKind, refusal, invalidFileRefusal, readTrackingDraft, authorTrackingDraft, editTrackingDraft]
+    symbols: [TRACKING_KINDS, DEFAULT_TRACKING_KIND, normalizeTrackingKind, refusal, invalidFileRefusal, itemsCrossedOut, itemsErased, readTrackingDraft, authorTrackingDraft, editTrackingDraft]
   - path: tools/write_plan_md.js
     symbols: [definition, execute]
   - path: tools/edit_plan_md.js
@@ -100,6 +106,7 @@ tests:
       - "the design writers take no path, which is what makes them the mode scope"
       - "Chat is read-only: every writer is refused and every reader is allowed"
       - "Design writes its own two documents through its own writers, and nothing else"
+      - "a Design session authors the checklist but never crosses an item out"
       - "Work is unrestricted, and an unknown mode falls back to the read-only rule"
       - "toolsForMode narrows the list the provider is offered"
       - "gateForMode reads the live mode, so a Tab mid-turn bites the next call"
@@ -119,6 +126,8 @@ tests:
       - "without a session there is no pair to write, so the call is refused"
       - "a file argument that names neither document is refused, never guessed"
       - "authorTrackingDraft and editTrackingDraft are the pure halves both tools call"
+      - "authoring a document never crosses an item out, so design cannot complete work"
+      - "authoring a document never erases a finished item, so the record of work survives"
   - path: tests/work-drive.test.js
     cases:
       - "the drive hands over the first pending item while the lock is on"

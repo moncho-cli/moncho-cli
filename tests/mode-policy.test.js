@@ -132,6 +132,49 @@ test('Design writes its own two documents through its own writers, and nothing e
   assert.match(deletion.reason, /removes nothing/);
 });
 
+test('a Design session authors the checklist but never crosses an item out', () => {
+  // Authoring the backlog and recording work done are two different jobs: appending the
+  // work a conversation agreed on is Design's, and so is pruning what was dropped, but
+  // crossing an item out is the *record of work done* and that record is Work's.
+  const complete = refusalForMode(MODES.DESIGN, call('update_task', { action: 'complete', item: 'item one' }));
+  assert.equal(complete.code, TOOL_GUARD_REFUSAL);
+  assert.equal(complete.mode, 'design');
+  assert.equal(complete.tool, 'update_task');
+  assert.match(complete.reason, /never crosses an item out/);
+  // The refusal names the action, so the model can correct itself rather than retry it.
+  assert.match(complete.reason, /"complete"/);
+
+  // The tool itself stays offered and every *authoring* action of it is allowed: the rule
+  // is about one action, not about the tool, which is why it cannot live in the tool list.
+  assert.ok(TRACKING_TOOLS.includes('update_task'));
+  assert.ok(names(toolsForMode(MODES.DESIGN, ALL)).includes('update_task'), 'the tool stays offered');
+  for (const action of ['add', 'start', 'step', 'status', 'list']) {
+    assert.equal(
+      refusalForMode(MODES.DESIGN, call('update_task', { action })),
+      null,
+      `Design may still run update_task action ${action}`,
+    );
+  }
+
+  // A call naming no action is not refused here: the tool answers an unknown action with
+  // its own refusal (`INVALID_ACTION`), so the gate does not duplicate that rule.
+  assert.equal(refusalForMode(MODES.DESIGN, call('update_task')), null);
+
+  // Work is where an item is crossed out, so the same call is allowed there.
+  assert.equal(refusalForMode(MODES.WORK, call('update_task', { action: 'complete' })), null);
+  // And Chat refuses the tool whole, before any action is considered.
+  const chat = refusalForMode(MODES.CHAT, call('update_task', { action: 'complete' }));
+  assert.equal(chat.mode, 'chat');
+  assert.match(chat.reason, /strictly read-only/);
+
+  // The live gate carries the same rule, since it is the same function.
+  const gate = gateForMode({ mode: MODES.DESIGN, work: false });
+  assert.equal(gate(call('update_task', { action: 'complete' })).mode, 'design');
+  assert.equal(gate(call('update_task', { action: 'add' })), null);
+  // The lock widens to Work, so a pinned session can cross an item out again.
+  assert.equal(gateForMode({ mode: MODES.DESIGN, work: true })(call('update_task', { action: 'complete' })), null);
+});
+
 test('Work is unrestricted, and an unknown mode falls back to the read-only rule', () => {
   for (const name of [...READ_ONLY_TOOLS, ...TRACKING_TOOLS, ...WRITER_TOOLS]) {
     assert.equal(refusalForMode(MODES.WORK, call(name, { path: 'app/tui.js' })), null, name);

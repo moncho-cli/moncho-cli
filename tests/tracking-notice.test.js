@@ -88,11 +88,14 @@ test('formatTrackingUpdate() says what changed, in the file that changed', () =>
   const last = formatTrackingUpdate({ action: 'complete', completed: 'item three', progress: { total: 3, done: 3 } });
   assert.match(last[0], /checklist finished$/);
 
-  // A ticked step is announced on the plan's own line, with its progress.
-  assert.deepEqual(formatTrackingUpdate({ action: 'step', step: 'step a', plan: { total: 2, done: 1 } }), [
-    `${TRACKING_NOTICE_PREFIX} implementation_plan.md · step "step a" ticked — 1/2 steps`,
+  // An append is announced on the checklist's line: the list grew, so the user sees what
+  // the conversation just agreed to take on. The plan is not mentioned, because `add`
+  // leaves it alone.
+  assert.deepEqual(formatTrackingUpdate({ action: 'add', added: ['new one', 'new two'], progress: { total: 4, done: 1 } }), [
+    `${TRACKING_NOTICE_PREFIX} task.md · added 2 items — 1/4 items: "new one", "new two"`,
   ]);
-
+  assert.equal(formatTrackingUpdate({ action: 'add', added: ['only one'], progress: { total: 2, done: 0 } })[0]
+    .includes('added 1 item —'), true, 'a single append is not pluralised');
   // The metadata-only paths: a status edit, and starting an item.
   assert.deepEqual(formatTrackingUpdate({ action: 'status', status: 'in progress: item two' }), [
     `${TRACKING_NOTICE_PREFIX} task.md · status: in progress: item two`,

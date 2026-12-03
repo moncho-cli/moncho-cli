@@ -14,9 +14,10 @@ import {
  *
  *   1. read the item list (the `- [ ]` / `- [x]` entries of the session's `task.md`),
  *   2. mark exactly one item done (or advance its `status:` line),
- *   3. report the next item in line,
- *   4. reset the plan for that next item, and
- *   5. tick one plan *step* as soon as it is verified (`step`).
+ *   3. append new items when the conversation agrees on more work (`add`),
+ *   4. report the next item in line,
+ *   5. reset the plan for that next item, and
+ *   6. tick one plan *step* as soon as it is verified (`step`).
  *
  * It is deliberately deterministic: the model supplies the text, the tool does the
  * bookkeeping and refuses ambiguous matches (0 or >1 entries). Every write is
@@ -62,6 +63,31 @@ export function markItemDone(content, item, done = true) {
   });
 }
 
+/**
+ * The new items an `add` call names, in order.
+ *
+ * A call may name them as a list (`items`) or as one (`item`), so a model with a single
+ * thing to add does not have to wrap it in an array. An entry is a string or a `{text}`
+ * object, and the whitespace is flattened exactly the way the renderer flattens it, so a
+ * blank entry is recognised here rather than silently dropped at write time — a call that
+ * adds nothing must be a refusal, never a no-op that reports success.
+ *
+ * @param {{items?: unknown, item?: unknown}} args
+ * @returns {{items: string[], error: string|null}}
+ */
+export function parseNewItems(args = {}) {
+  const raw = Array.isArray(args.items)
+    ? args.items
+    : (args.item === undefined || args.item === null ? [] : [args.item]);
+  const items = raw
+    .map((entry) => String(typeof entry === 'string' ? entry : entry?.text ?? '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (items.length === 0) {
+    return { items: [], error: 'Name the item(s) to add with "items" (an array of strings) or "item".' };
+  }
+  return { items, error: null };
+}
+
 /** Next not-done item after the given one (by line order). */
 export function nextPendingItem(items, afterItem) {
   const candidates = afterItem
@@ -78,19 +104,24 @@ export function renderPlan(parts = {}) {
 const { definition, execute } = defineTool({
   name: 'update_task',
   description:
-    `Mark one item of the session's ${TASK_FILE} as done (or update its "status:" line), tick one verified step of ${PLAN_FILE}, report the next pending item, and reset ${PLAN_FILE} with the steps for that item. This is the task-tracking loop. Both files are written in one canonical shape, which is what every write re-renders — a malformed draft is normalised, never kept — and this tool is the only thing that writes them; every reply names the exact taskFile/planFile paths.\n\n${TASK_FILE}:\n\n${trackingTemplate('task')}\n\n${PLAN_FILE}, titled with the item the plan is for:\n\n${trackingTemplate('plan')}\n\nNever author either file with write_file (the draft is normalised) or patch_file (refused as tool-owned): this tool owns them.`,
+    `Mark one item of the session's ${TASK_FILE} as done (or update its "status:" line), append new items to it ("add"), tick one verified step of ${PLAN_FILE}, report the next pending item, and reset ${PLAN_FILE} with the steps for that item. This is the task-tracking loop. Both files are written in one canonical shape, which is what every write re-renders — a malformed draft is normalised, never kept — and this tool is the only thing that writes them; every reply names the exact taskFile/planFile paths.\n\n${TASK_FILE}:\n\n${trackingTemplate('task')}\n\n${PLAN_FILE}, titled with the item the plan is for:\n\n${trackingTemplate('plan')}\n\nNever author either file with write_file (the draft is normalised) or patch_file (refused as tool-owned): this tool owns them.`,
   parameters: {
     properties: {
       action: {
         type: 'string',
-        enum: ['complete', 'start', 'step', 'status', 'list'],
-        description:
-          'complete = mark an item done and start the next one; start = reset the plan for an item; step = tick one verified step of the current plan; status = only update the status line; list = report progress and the format check without editing.'
+          enum: ['add', 'complete', 'start', 'step', 'status', 'list'],
+          description:
+            'complete = mark an item done and start the next one; add = append new items to the checklist without touching the plan or the item in flight; start = reset the plan for an item; step = tick one verified step of the current plan; status = only update the status line; list = report progress and the format check without editing.'
       },
-      item: {
-        type: 'string',
-        description: 'Substring of the task text to act on (must match exactly one item).'
-      },
+        items: {
+          type: 'array',
+          items: { type: 'string' },
+          description: `Items to append to ${TASK_FILE} with action "add", in order. Each becomes one unchecked entry; the plan and the item in flight are left alone.`
+        },
+        item: {
+          type: 'string',
+          description: 'Substring of the task text to act on (must match exactly one item). With action "add", a single item to append.'
+        },
       index: {
         type: 'integer',
         description: '1-based index of the checkbox item to act on (alternative to "item").'
@@ -122,9 +153,9 @@ const { definition, execute } = defineTool({
   },
   async execute(args) {
     const action = args.action;
-    if (!['complete', 'start', 'step', 'status', 'list'].includes(action)) {
-      return refusal('INVALID_ACTION', `Unknown action ${JSON.stringify(action)}. Use complete, start, step, status or list.`);
-    }
+      if (!['add', 'complete', 'start', 'step', 'status', 'list'].includes(action)) {
+        return refusal('INVALID_ACTION', `Unknown action ${JSON.stringify(action)}. Use add, complete, start, step, status or list.`);
+      }
 
     // One rule decides where the checklist comes from (utils/tracking-store.js).
     const taskContent = readTaskContent();
@@ -156,10 +187,65 @@ const { definition, execute } = defineTool({
       });
     }
 
-    // `step` only ever touches the plan, so it is its own module.
-    if (action === 'step') {
-      return await completeStep(args, { taskStatus: currentStatus, progress, paths: trackingPaths() });
-    }
+      // `step` only ever touches the plan, so it is its own module.
+      if (action === 'step') {
+        return await completeStep(args, { taskStatus: currentStatus, progress, paths: trackingPaths() });
+      }
+
+      // `add` grows the checklist. It is the one action that names no existing item, so it
+      // never goes through selection, and it deliberately touches `task.md` alone: the plan
+      // belongs to the item in flight (`docs/agent/task-tracking`), and an append is not a
+      // new item taking over — `start` is what opens one. The status line and the notes are
+      // carried through unchanged, like every other re-render.
+      if (action === 'add') {
+        const { items: added, error } = parseNewItems(args);
+        if (error) {
+          return refusal('NOTHING_TO_ADD', error, {
+            items: items.map((item, i) => ({ index: i + 1, done: item.done, text: item.text }))
+          });
+        }
+
+        const appended = [...items.map((item) => ({ text: item.text, done: item.done })), ...added.map((text) => ({ text, done: false }))];
+        const taskWrite = writeTaskContent(renderTaskFile({
+          title: readTitle(taskContent) || undefined,
+          status: currentStatus || 'pending',
+          items: appended,
+          notes: extractNotes(taskContent),
+        }));
+
+        // The checklist a session is working through just changed, so the user is told in
+        // the transcript like every other milestone (app/tracking-notice.js). Presentation
+        // only: the line is not a chunk, and with no front end it is a no-op.
+        const trackingLines = notifyTrackingUpdate({
+          action,
+          added,
+          progress: { total: appended.length, done: appended.filter((item) => item.done).length },
+        });
+
+        return JSON.stringify({
+          status: 'success',
+          action,
+          taskFile: taskWrite?.path ?? trackingPaths().task,
+          planFile: trackingPaths().plan,
+          added,
+          next: nextPendingItem(appended)?.text || null,
+          taskStatus: currentStatus || 'pending',
+          progress: {
+            total: appended.length,
+            done: appended.filter((item) => item.done).length,
+            pending: appended.filter((item) => !item.done).length
+          },
+          taskWritten: Boolean(taskWrite),
+          // An append moves no item on, so it leaves the plan and the item in flight alone.
+          planWritten: false,
+          pulseReset: false,
+          collapseRequested: false,
+          itemInFlight: null,
+          attributionSet: false,
+          trackingLines,
+          message: `Added ${added.length} item${added.length === 1 ? '' : 's'}: ${added.join('; ')}.`
+        });
+      }
 
     const selection = action === 'status'
       ? { item: null, error: null }

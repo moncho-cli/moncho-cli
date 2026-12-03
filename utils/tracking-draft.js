@@ -76,8 +76,7 @@ export function invalidFileRefusal(value) {
   );
 }
 
-/** The refusal for a call with no session to own the pair. */
-function noSessionRefusal(kind) {
+/** The refusal for a call with no session to own the pair. */function noSessionRefusal(kind) {
   return refusal(
     'NO_SESSION',
     `There is no session to own ${TRACKING_KINDS[kind]}: the tracking pair lives in `
@@ -88,6 +87,110 @@ function noSessionRefusal(kind) {
 /** Read the document of one kind, or `null` when the session has none. */
 export function readTrackingDraft(kind) {
   return kind === 'plan' ? readPlanContent() : readTaskContent();
+}
+
+/**
+ * The items of a document, as `{done, text}`. A document that is absent or blank has none.
+ */
+function itemsOf(kind, text) {
+  if (typeof text !== 'string' || text.trim() === '') return [];
+  return validateTrackingFile(text, { kind }).items || [];
+}
+
+/**
+ * The items a draft would **cross out** — present as done afterwards, not done before.
+ *
+ * This is the invariant that makes "a design session authors, Work crosses out" real rather
+ * than decorative. Refusing `update_task` action `complete` in design is not enough on its
+ * own: a design session also owns `write_plan_md`, and the canonical renderer writes `- [x]`
+ * for an item marked done, so a draft carrying `- [x]` would land the very outcome the
+ * refusal exists to prevent (`agent/utils/probe-design-crossexec.mjs` proves it did).
+ *
+ * The comparison is a **transition**, not a state: an item that is done on both sides was
+ * already crossed out by whoever did the work, and re-authoring the document is not a new
+ * completion. Only not-done -> done counts.
+ *
+ * @param {'task'|'plan'} kind
+ * @param {string|null} before the document as stored
+ * @param {string} after the document as it would be written
+ * @returns {string[]} the texts that would be crossed out
+ */
+export function itemsCrossedOut(kind, before, after) {
+  const doneBefore = new Set(itemsOf(kind, before).filter((item) => item.done).map((item) => item.text));
+  return itemsOf(kind, after)
+    .filter((item) => item.done && !doneBefore.has(item.text))
+    .map((item) => item.text);
+}
+
+/**
+ * The finished items a write would **erase** — done before, absent afterwards.
+ *
+ * The other half of the same invariant. Crossing an item out is refused because it writes
+ * the record of work done; *deleting* a finished item destroys that record, which is the
+ * same act with less trace. A design session authors the backlog, so it may prune what was
+ * never done — an unchecked item is a plan, not a record — but the record itself is Work's.
+ *
+ * **Why this is a set and not a count.** "The number of `[x]` never drops" is the obvious
+ * rule and it is wrong in all three directions (`agent/utils/probe-count-rule.mjs`):
+ *
+ *   - the parser accepts `[X]` as well as `[x]` (`utils/plan-file.js#CHECKBOX_PATTERN`), so
+ *     deleting `- [X] finished` leaves the count untouched — an erasure the count misses;
+ *   - the count matches the *substring* anywhere, so deleting the unchecked item
+ *     `- [ ] fix the [x] renderer` drops it — a prune the count refuses;
+ *   - deleting one finished item and adding another keeps the count while swapping the
+ *     record — an erasure the count allows.
+ *
+ * A count is a proxy for the set, and it is a proxy for the *text* rather than for the
+ * parsed state, which is why it fails on syntax the parser normalises. Comparing the done
+ * items by text asks the question directly: is any finished item gone?
+ *
+ * @param {'task'|'plan'} kind
+ * @param {string|null} before the document as stored
+ * @param {string} after the document as it would be written
+ * @returns {string[]} the texts of the finished items that would be erased
+ */
+export function itemsErased(kind, before, after) {
+  const surviving = new Set(itemsOf(kind, after).map((item) => item.text));
+  return itemsOf(kind, before)
+    .filter((item) => item.done && !surviving.has(item.text))
+    .map((item) => item.text);
+}
+
+/**
+ * Everything wrong with a write, as one list of refusals — `null` when the write is fine.
+ *
+ * Both halves of "design authors, Work records" are checked in one place so neither writer
+ * can apply one rule and forget the other.
+ */
+function authoringRefusal(kind, before, after) {
+  const crossed = itemsCrossedOut(kind, before, after);
+  if (crossed.length > 0) return crossOutRefusal(kind, crossed);
+  const erased = itemsErased(kind, before, after);
+  if (erased.length > 0) return eraseRefusal(kind, erased);
+  return null;
+}
+
+/** The refusal for a draft that would cross an item out. */
+function crossOutRefusal(kind, items) {
+  return refusal(
+    'AUTHORING_CANNOT_COMPLETE',
+    `Authoring ${TRACKING_KINDS[kind]} never crosses an item out, and ${items.map((text) => JSON.stringify(text)).join(', ')} would be marked done.`,
+    {
+      guidance: 'Leave the item unchecked. Crossing an item out is the record of work done, so it belongs to the tool that does the work: `update_task` action "complete".',
+      items,
+    },
+  );
+}
+/** The refusal for a draft that would erase a finished item. */
+function eraseRefusal(kind, items) {
+  return refusal(
+    'AUTHORING_CANNOT_ERASE',
+    `Authoring ${TRACKING_KINDS[kind]} never erases a finished item, and ${items.map((text) => JSON.stringify(text)).join(', ')} would be removed.`,
+    {
+      guidance: 'An unchecked item may be pruned — that is authoring the backlog. A finished item is the record of work done, so it stays: leave it in the document.',
+      items,
+    },
+  );
 }
 
 /** Write the document of one kind, through the store that owns the location. */
@@ -117,6 +220,8 @@ export function authorTrackingDraft({ kind, content }) {
   if (!paths[kind]) return noSessionRefusal(kind);
 
   const canonical = canonicalizeTrackingFile(kind, content);
+  const refused = authoringRefusal(kind, readTrackingDraft(kind), canonical);
+  if (refused) return refused;
   const written = writeTrackingDraft(kind, canonical);
   const report = validateTrackingFile(canonical, { kind });
 
@@ -176,6 +281,8 @@ export function editTrackingDraft({ kind, edits }) {
   }
 
   const canonical = canonicalizeTrackingFile(kind, applied.content);
+  const refused = authoringRefusal(kind, original, canonical);
+  if (refused) return refused;
   const written = writeTrackingDraft(kind, canonical);
   const replacements = applied.report.reduce((sum, entry) => sum + entry.replacements, 0);
 

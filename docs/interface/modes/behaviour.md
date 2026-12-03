@@ -32,8 +32,7 @@ nothing it cannot describe.
   `implementation_plan.md`: it is the mode that turns a discussion into a backlog,
   never the mode that turns the backlog into code. It writes them through its **own**
   two tools, `write_plan_md` / `edit_plan_md`, which take **no path at all** — see
-  *Design writes through tools that name no path* below.
-- Those two files live **only in the session folder** (`agent/sessions/<id>/`, see
+  *Design writes through tools that name no path* below.- Those two files live **only in the session folder** (`agent/sessions/<id>/`, see
   `docs/agent/task-tracking`), so `design` may write them there and nowhere else. That is
   a property of the tools rather than a check the policy performs: the location comes
   from `utils/tracking-store.js#trackingPaths()`, and `write_plan_md` has no argument
@@ -91,6 +90,41 @@ gate read the live session mode, so a `Tab` mid-turn tightens the very next call
   any file, so a mode that owns two documents has no use for them, and offering them
   would re-open the path question the dedicated pair exists to close.
 
+### A design session authors the checklist; it never crosses an item out
+
+Authoring a backlog and recording work done are two different jobs, and the boundary
+between them is one action.
+
+| The checklist | Who |
+| ------------- | --- |
+| an item appended (unchecked) | `design` — `update_task` action `add` |
+| an unchecked item pruned | `design` — `update_task` action `remove` |
+| an item crossed out | `work` — `update_task` action `complete` |
+
+`design` is the mode that turns a discussion into a backlog, so the backlog is its to
+grow and to prune. Crossing an item out is not authoring: it is the **record of work
+done**, and keeping that record is what `work` is for. A design session that could mark
+items done would be writing the history of work nobody did.
+
+This is a rule about an **action**, not about a tool, which is why it cannot live in the
+tool list: `toolsForMode()` can only include or exclude a tool whole, and `update_task`
+must stay offered (its authoring actions are the mode's own job). So the refusal lives in
+the gate, next to the other per-call rules, and it is keyed by tool name in
+`DESIGN_REFUSED_ACTIONS` so a second tracking tool would declare its own refused actions
+rather than growing a condition inside `refusalForMode`.
+
+The refusal names the action and says what the mode does instead, per the rule above —
+the model reads it, so it must be able to act on it:
+
+```
+the session is in Design, which authors task.md and implementation_plan.md but never
+crosses an item out, so update_task action "complete" may not run
+```
+
+A call that names **no** action is not refused here: `update_task` answers an unknown or
+missing action with its own `INVALID_ACTION` refusal, and the gate does not duplicate a
+rule the tool already owns.
+
 ### Design writes through tools that name no path
 
 The two tools a `design` session authors its documents with are
@@ -121,6 +155,65 @@ and `delete_file` are absent from a `design` list and absent from a `chat` one, 
 is never *invited* to call what it may not use; the gate is what still answers a model that
 names one from an older prompt.
 
+### Design authors the backlog; Work crosses items out
+
+Design and Work are two different jobs on the same checklist, and the boundary is drawn at
+the **transition**, not at the tool. Design *authors* the backlog: it appends the work a
+conversation agrees on and prunes what was dropped. Crossing an item out is not authoring —
+it is the record of work **done**, and keeping that record is what Work is for.
+
+So the rule is about one *action* of one tool, which is why it cannot live in the tool list:
+`toolsForMode()` refuses a tool whole, and `update_task` is Design's to call. The refusal is
+in the gate instead (`DESIGN_REFUSED_ACTIONS`, `refusalForMode()`): `update_task` stays
+offered and every authoring action of it — `add`, `start`, `step`, `status`, `list` — is
+allowed, while `complete` is refused.
+
+**A refusal in one tool is not a rule if another tool reaches the same outcome.** A design
+session also owns `write_plan_md` / `edit_plan_md`, and the canonical renderer writes
+`- [x]` for an item marked done — the very state `complete` produces. Refusing only the
+action would therefore be decorative. The invariant lives at the **write** as well
+(`utils/tracking-draft.js#itemsCrossedOut`, `AUTHORING_CANNOT_COMPLETE`): a draft that would
+turn an unchecked item into a checked one is refused, whichever writer is used.
+
+The comparison is a **transition**, never a state, which is what keeps the rule from being
+too broad in the other direction:
+
+- an item that is **already done** on disk stays done when the document is re-authored —
+  re-rendering a finished item is not a new completion, and refusing it would make a
+  design session unable to touch a document that has any finished work in it;
+- an item that was **not done** and would become done is refused, including one introduced
+  already crossed out: "it was already done when I wrote it" is not a way around the rule.
+
+`agent/utils/probe-design-crossexec.mjs` is the standing reproduction: it drove
+`write_plan_md` to `- [x]` through the action refusal alone, which is how the bypass was
+found. Work is unaffected — the same call is allowed there, and a `work:on` locked session
+reads as Work, so it can cross an item out again.
+
+#### The other half: the record may not be erased either
+
+Crossing an item out is refused because it writes the record of work done. **Deleting** a
+finished item destroys that record with less trace, so it is refused by the same rule
+(`utils/tracking-draft.js#itemsErased`, `AUTHORING_CANNOT_ERASE`). A design session may still
+**prune** — deleting an *unchecked* item is authoring the backlog, not touching the record —
+which is why no `remove` action was added to `update_task`: `edit_plan_md` already deletes a
+line (`replace: ""`), so a `remove` action would be a second path to a capability design
+already has (`agent/utils/probe-design-prune.mjs`).
+
+The guard compares the **parsed done items as a set**, and that detail is load-bearing. The
+obvious rule — "refuse a write whose count of `[x]` drops" — is a proxy for the *text* rather
+than for the parsed state, and it is wrong in all three directions
+(`agent/utils/probe-count-rule.mjs`, 0 of 3):
+
+| Draft | Count rule | Set rule | Why the count is wrong |
+| ----- | ---------- | -------- | ---------------------- |
+| delete `- [X] finished` | allows | refuses | the parser reads `[X]` as done; the substring `[x]` does not match it |
+| delete `- [ ] fix the [x] renderer` | refuses | allows | the count matches text, so an unchecked item looks like a record |
+| delete one finished item, add another | allows | refuses | the count is preserved while the record is swapped |
+
+The parser accepts `-`/`*` markers and both `[x]`/`[X]`
+(`utils/plan-file.js#CHECKBOX_PATTERN`), so any rule written against the raw text will
+disagree with the document the harness itself reads. Asking the parsed question — *is any
+finished item gone?* — is what makes the rule sound.
 ### The prompt never explains the mode
 
 `config/prompt.md` is the system prompt of **every** call, in every mode, so it must say

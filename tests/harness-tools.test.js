@@ -364,3 +364,52 @@ test('update_task reports a done task when nothing is pending', async () => {
   assert.equal(result.next, null);
   assert.equal(result.taskStatus, 'done');
 });
+
+test('update_task add appends items, in order, and leaves the plan and the item in flight alone', async () => {
+  startSession();
+  writeFile('task.md', ['# Task list', '', 'status: in progress: current item', '', '## Items', '', '- [ ] current item', '- [x] finished item', '', '## Notes', '', '- a human note'].join('\n'));
+  writeFile('implementation_plan.md', ['# current item', '', 'status: in progress', '', '## Steps', '', '- [ ] a step still in flight'].join('\n'));
+  const planBefore = readFile('implementation_plan.md');
+
+  const result = JSON.parse(await updateTaskExecute({
+    action: 'add',
+    items: ['a new item', 'another new item'],
+    intent: 'record two agreed items',
+  }));
+
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.added, ['a new item', 'another new item']);
+  assert.equal(result.progress.total, 4);
+  assert.equal(result.progress.done, 1, 'the finished item keeps its state');
+  assert.equal(result.progress.pending, 3);
+
+  const task = readFile('task.md');
+  assert.ok(task.indexOf('- [ ] a new item') > task.indexOf('- [ ] current item'), 'the new items go to the end');
+  assert.ok(task.indexOf('- [ ] another new item') > task.indexOf('- [ ] a new item'), 'in the order they were named');
+  assert.ok(task.includes('- [x] finished item'), 'an existing entry is not disturbed');
+  assert.ok(task.includes('status: in progress: current item'), 'the status line is carried through');
+  assert.ok(task.includes('- a human note'), 'the notes survive the rewrite');
+
+  // An append is not a new item taking over: `start` opens one, `add` only grows the list.
+  assert.equal(result.planWritten, false);
+  assert.equal(readFile('implementation_plan.md'), planBefore, 'the plan is untouched');
+});
+
+test('update_task add takes a single item, and refuses a call that names none', async () => {
+  startSession();
+  writeFile('task.md', ['- [ ] only item'].join('\n'));
+
+  // One thing to add needs no array.
+  const one = JSON.parse(await updateTaskExecute({ action: 'add', item: 'a lone item', intent: 'add one' }));
+  assert.equal(one.status, 'success');
+  assert.deepEqual(one.added, ['a lone item']);
+
+  // Adding nothing is a refusal, never a no-op that reports success.
+  const before = readFile('task.md');
+  for (const args of [{}, { items: [] }, { items: ['   '] }, { item: '' }]) {
+    const refused = JSON.parse(await updateTaskExecute({ action: 'add', ...args, intent: 'add nothing' }));
+    assert.equal(refused.status, 'error', `add with ${JSON.stringify(args)} is refused`);
+    assert.equal(refused.code, 'NOTHING_TO_ADD');
+  }
+  assert.equal(readFile('task.md'), before, 'a refused add changed nothing');
+});

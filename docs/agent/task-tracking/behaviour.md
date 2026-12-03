@@ -229,8 +229,7 @@ generic pair a `work` session may call and for nothing a `design` session can re
 ## Actions
 
 - `list` — read-only. Reports `progress` (`total`/`done`/`pending`), the item list, the
-  next pending item and the current `planProgress`. Nothing is written.
-- `start` — reset `implementation_plan.md` for the selected item (or the next pending
+  next pending item and the current `planProgress`. Nothing is written.- `start` — reset `implementation_plan.md` for the selected item (or the next pending
   one) with the supplied `steps`/`notes`, and optionally update `status:`.
 - `step` — tick exactly one verified step of the current plan, report the new
   `planProgress`, and set the plan's `status:` line to `done` when that was the last one.
@@ -240,11 +239,19 @@ generic pair a `work` session may call and for nothing a `design` session can re
 - `complete` — mark the selected item `[x]`, set `status:` to `in progress: <next item>`
   (or `done` when nothing is left), report the next pending item and reset the plan for
   it. Completing an already-done item is skipped with `ALREADY_DONE`, not re-applied.
+- `add` — append new items to the checklist, in the order they are named. It takes
+  `items` (an array of strings) or a single `item`, so one thing to add needs no array. It
+  is the one action that names **no existing entry**, so it never goes through selection,
+  and it deliberately touches `task.md` alone (`planWritten: false`): the plan belongs to
+  the item in flight, and an append is not a new item taking over — `start` is what opens
+  one. The status line and the notes are carried through unchanged, like every other
+  re-render. A call that names nothing (`items: []`, a blank entry, no argument at all) is
+  refused with `NOTHING_TO_ADD` rather than silently succeeding, and the existing entries
+  keep their state.
 - `status` — only rewrite the `status:` line. It is a metadata edit of `task.md` alone:
   the plan belongs to the item in flight, so `status` neither rewrites it nor resets it
   (`planWritten: false`), and only `complete` and `start` — the two actions that move that
   item on — touch it.
-
 ## Invariants
 
 - Exactly one item is changed per `complete`, exactly one step per `step`, and marking a
