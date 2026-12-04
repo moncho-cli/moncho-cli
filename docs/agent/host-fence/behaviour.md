@@ -138,10 +138,16 @@ So the runner shadows it the same way, in bind mode:
 ```
 
 `node_modules` is the one part the agent may legitimately write — `run_npm install` is a
-supported tool — so an anonymous volume lets the image's copy win over the host's, the
-same trick `/app/node_modules` already uses. It lives at **`/opt/node_modules`, beside the
-module root and never inside it**, and that placement is load-bearing: a volume mounted at
-a path inside the read-only bind cannot be created, so the container dies at init
+supported tool — so a volume lets the image's copy win over the host's. Here that volume
+is **anonymous** (`-v /opt/node_modules`) and that is deliberate: these are the *agent's*
+dependencies rather than the project's, the payload is mounted read-only beside them, and
+re-seeding them from the baked image on every run is exactly what is wanted. A project's
+own dependencies are a different case and get a **named** volume each, kept between runs
+and made writable for the mapped uid (`docs/runtime/dependency-volumes`).
+
+It lives at **`/opt/node_modules`, beside the module root and never inside it**, and that
+placement is load-bearing: a volume mounted at a path inside the read-only bind cannot be
+created, so the container dies at init
 (`mkdirat /opt/moncho-cli/node_modules: read-only file system`) before the agent starts.
 Node's resolver walks up from `/opt/moncho-cli` and finds `/opt/node_modules`, so the
 dependencies still resolve. Both mounts are **conditional on the payload existing**

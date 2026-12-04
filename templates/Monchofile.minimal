@@ -8,9 +8,16 @@
 # CMD (moncho-cli appends the agent's own).
 FROM moncho-agent
 
-# Uncomment the line for the language you actually work in, or add your own:
-# RUN apk add --no-cache python3 py3-pip
-# RUN apk add --no-cache go
+# Uncomment the line for the language you actually work in, or add your own.
+#
+# Each name below is a language the runner already knows (bin/lib/common.sh#detect_kind,
+# and common.sh#deps_paths_for_kind): pick it and moncho-cli shadows that language's
+# dependency directory with a named volume, kept between runs and writable by the mapped
+# uid. Install into that path — node_modules, /opt/venv, /go — and it survives; a cache
+# under /tmp does not, because the container is removed when the run ends.
+#
+# RUN apk add --no-cache python3 py3-pip          # then: python3 -m venv /opt/venv
+# RUN apk add --no-cache go                       # then: ENV GOPATH=/go GOCACHE=/go/build-cache
 # RUN apk add --no-cache make gcc musl-dev
 
 WORKDIR /app

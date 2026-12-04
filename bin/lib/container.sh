@@ -19,6 +19,16 @@ STATE_MODE="${STATE_MODE:-volume}"
 if [ "${AGENT_ARGS+set}" != "set" ]; then
   AGENT_ARGS=()
 fi
+# The dependency volumes `resolve_workspace` derives (`common.sh#deps_paths_for_kind`),
+# defaulted here for the same reason: a probe or a test sources this library without the
+# runner having resolved a workspace, and `${#DEPS_MOUNTS[@]}` on an unset array is an
+# unbound-variable error under `set -u` rather than an empty list.
+if [ "${DEPS_MOUNTS+set}" != "set" ]; then
+  DEPS_MOUNTS=()
+fi
+if [ "${DEPS_VOLUMES+set}" != "set" ]; then
+  DEPS_VOLUMES=()
+fi
 build_run_args() {
   RUN_ARGS=(
     --name "$CONTAINER_NAME"
@@ -46,13 +56,22 @@ build_run_args() {
       if [ -f "$WORKSPACE/.env.moncho" ]; then
         RUN_ARGS+=(-v "$WORKSPACE/.env.moncho:/app/.env.moncho:ro")
       fi
-      # A project's node_modules is shadowed by an anonymous volume so the tree the
-      # image built wins over the host's (start.sh's trick). Conditional on the
-      # directory existing, so a non-Node project never has one created inside it and
-      # its checkout stays exactly as the user left it.
-      if [ -d "$WORKSPACE/node_modules" ]; then
-        RUN_ARGS+=(-v /app/node_modules)
-      fi
+      # A project's dependency directories are shadowed by a named volume each, so the tree
+      # the image built wins over the host's (start.sh's trick) — and so it *survives* the
+      # run: an anonymous volume is deleted with the container (`--rm`), taking every package
+      # the agent installed with it, and its root comes back root-owned so the mapped uid
+      # cannot write one at all. The volume is scoped to this workspace and to the path
+      # (`common.sh#deps_volume_name`), so two projects never share a tree.
+      #
+      # The pair is `volume:path`; docker creates the volume on first use, seeding it from
+      # the image's directory, so a directory the image does not carry simply starts empty.
+      # The list comes from the project's kind (`common.sh#deps_paths_for_kind`), the one
+      # mapping it and the starters share. Conditional on the array being set, because this
+      # library is sourced on its own by tests and probes, under `set -u`.
+      local deps_mount
+      for deps_mount in ${DEPS_MOUNTS[@]+"${DEPS_MOUNTS[@]}"}; do
+        RUN_ARGS+=(-v "$deps_mount")
+      done
       ;;
     copy|none)
       # No mount: /app is whatever the project image put there.
@@ -169,6 +188,59 @@ ensure_state_writable() {
     || warn "could not make $STATE_VOLUME writable; the agent may fail to save its state"
 }
 
+# The same trap, one layer down, and the reason a dependency install fails with EACCES on a
+# volume docker created: a fresh named volume is root-owned, and it is seeded from an image
+# directory's *contents*, never from that directory's own mode. The project image already
+# chmods the contents world-writable (the appended tail in image.sh, and Dockerfile.agent),
+# but the volume **root** comes back root:root 0755 — so the mapped uid cannot `mkdir` inside
+# it, and `npm install <pkg>` (or `pip`, or `go get`) fails no matter how the contents are
+# moded. One throwaway container as root fixes each mount root, before the agent's own starts.
+#
+# Only the mount roots are touched, not `-R`: the contents are already world-writable from the
+# image, and a recursive chmod over a large `node_modules` would cost more than it could ever
+# fix. Failures warn rather than abort — a container that is about to fail on its own write
+# says so far better than this step can.
+ensure_deps_writable() {
+  # Only the bind path mounts them: under copy/none the workspace is inside the image and
+  # there is no volume to fix.
+  [ "$MOUNT_MODE" = "bind" ] || return 0
+  [ "${#DEPS_MOUNTS[@]}" -gt 0 ] || return 0
+  local mount path script=""
+  local -a vols=()
+  for mount in "${DEPS_MOUNTS[@]}"; do
+    path="${mount#*:}"
+    vols+=(-v "$mount")
+    # The directory is created before it is chmodded, exactly as for the state volume: a
+    # fresh volume is empty, so a bare chmod would fail on a missing path.
+    script="${script}mkdir -p '$path' && chmod a+rwX '$path'; "
+  done
+  docker run --rm -u 0 --entrypoint sh "${vols[@]}" "$PROJECT_IMAGE" -c "$script" >/dev/null 2>&1 \
+    || warn "could not make the dependency volume(s) writable; installing packages may fail"
+}
+
+# A named volume is seeded from an image directory **only when it is empty**, so a rebuild
+# leaves it holding the *old* image's tree for ever: the Monchofile could gain a dependency,
+# the build could install it, and the running container would still resolve the stale one —
+# image and code disagreeing with nothing reporting it. Removing the volumes lets docker
+# re-seed each one from the new image on the next run.
+#
+# Announced rather than silent, because it *does* discard what the agent installed by hand
+# during a session. That is the right trade for a rebuild (`--rebuild`, or a changed
+# Monchofile or base image) and the wrong one for a plain run, which is why this is called
+# from the build path and never from `run`. An anonymous volume had the opposite bug — it
+# survived no run at all — and this is the other half of making the tree dependable.
+refresh_deps_volumes() {
+  local volume
+  for volume in ${DEPS_VOLUMES[@]+"${DEPS_VOLUMES[@]}"}; do
+    docker volume inspect "$volume" >/dev/null 2>&1 || continue
+    if docker volume rm "$volume" >/dev/null 2>&1; then
+      log "Refreshed dependency volume $volume from the new image"
+    else
+      warn "could not remove $volume; it may keep a dependency tree older than the image"
+    fi
+  done
+}
+
 # Is nobody watching this run?
 #
 # `--exec` and `--turns` are the two agent arguments that say so, and this is the only
@@ -216,6 +288,7 @@ reset_live_registry() {
 run_container() {
   ensure_project_image
   ensure_state_writable
+  ensure_deps_writable
   # A container is about to exist, so nothing from a previous one is running: any marker
   # left behind names a pid this container will reuse (see reset_live_registry).
   reset_live_registry
@@ -287,6 +360,7 @@ run_container() {
 start_container() {
   ensure_project_image
   ensure_state_writable
+  ensure_deps_writable
   # Same reason as run_container: a started container reuses pid numbers from 1.
   reset_live_registry
   if container_running; then
@@ -420,6 +494,13 @@ show_status() {
     log "state         in the checkout ($WORKSPACE/agent)"
   fi
   log "mount         $MOUNT_MODE"
+  # The dependency volumes, as the `volume:path` pair docker receives
+  # (`docs/runtime/dependency-volumes`). One line each: the tree the image built, kept
+  # between runs and made writable for the mapped uid.
+  local deps_mount
+  for deps_mount in ${DEPS_MOUNTS[@]+"${DEPS_MOUNTS[@]}"}; do
+    log "deps          volume ${deps_mount%%:*} (mounted at ${deps_mount#*:})"
+  done
   log "env file      ${ENV_FILE:-(none: $WORKSPACE/.env.moncho is absent)}"
   build_publish_flags
   log "publish       $(describe_publish || true)"

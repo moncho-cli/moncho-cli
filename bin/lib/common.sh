@@ -127,6 +127,64 @@ moncho_hash() {
   fi
 }
 
+# What the project looks like, by the markers each ecosystem leaves in a repository
+# root. Detection never writes a file on its own: a wrong guess would be a silent
+# mistake, so the answer only preselects the menu (`offer_templates`) and decides
+# which dependency paths the runner mounts.
+#
+# It lives here rather than in template.sh because the *runner* needs the same
+# answer: the dependency directories it must mount depend on the kind, and one
+# mapping is what keeps a starter and the runner from disagreeing about where a
+# language keeps its packages.
+detect_kind() {
+  local dir="${1:-${WORKSPACE:-.}}"
+  if [ -f "$dir/package.json" ]; then printf 'node'
+  elif [ -f "$dir/pyproject.toml" ] || [ -f "$dir/requirements.txt" ] || [ -f "$dir/setup.py" ]; then printf 'python'
+  elif [ -f "$dir/go.mod" ]; then printf 'go'
+  else printf 'minimal'
+  fi
+}
+
+# Where a project of this kind keeps the dependency tree its toolchain writes, as
+# container paths, one per line. The runner mounts a named volume over each one, so
+# the tree the image built wins over the workspace's, survives a run (`--rm` would
+# otherwise take it) and is writable by the mapped uid — the three things an
+# anonymous volume gets wrong (docs/runtime/dependency-volumes).
+#
+# The mount is decided by the *kind*, never gated on the directory already existing in
+# the checkout. The old rule gated on that, and it failed the case that matters most: a
+# fresh clone has no `node_modules`, so nothing was mounted and the image's own install
+# was hidden by the bind mount instead of winning over it.
+#
+# `minimal` mounts nothing, so a project with no toolchain never gets a directory moncho
+# invented inside its checkout. Node is the one kind whose tree *is* in the workspace
+# (`/app/node_modules`, the shadow `start.sh` already uses, and which the starter's
+# `.dockerignore` and the project's `.gitignore` already exclude). Python and go keep
+# theirs beside the image instead, so nothing is written into the checkout and a runtime
+# `pip install` / `go get` lands somewhere durable rather than in a root-owned system
+# directory the mapped uid cannot write.
+deps_paths_for_kind() {
+  case "${1:-minimal}" in
+    node)   printf '%s\n' /app/node_modules ;;
+    python) printf '%s\n' /opt/venv ;;
+    go)     printf '%s\n' /go/pkg/mod
+            printf '%s\n' /go/build-cache ;;
+  esac
+}
+
+# The named volume that holds one dependency directory. Scoped to this workspace
+# *and* to the path, so two workspaces never share a tree and a project that changes
+# kind never hands the old tree to the new path.
+#
+# Docker volume names accept [A-Za-z0-9_.-]; the leading slash is dropped and every
+# run of other characters becomes a single dash (`/app/node_modules` ->
+# `app-node-modules`).
+deps_volume_name() {
+  local path="$1" slug
+  slug="$(printf '%s' "$path" | sed -E 's#^/##; s#[^A-Za-z0-9]+#-#g; s#^-+##; s#-+$##')"
+  printf 'moncho-deps-%s-%s' "$WORKSPACE_HASH" "$slug"
+}
+
 # Everything this session is scoped to: the project as $PWD resolves, and the
 # names derived from it. One function, so no two commands can disagree about which
 # container belongs to which directory.
@@ -136,6 +194,20 @@ resolve_workspace() {
   CONTAINER_NAME="moncho-$WORKSPACE_HASH"
   PROJECT_IMAGE="moncho-project:$WORKSPACE_HASH"
   STATE_VOLUME="moncho-state-$WORKSPACE_HASH"
+  # The dependency directories for this project's kind, each as a `volume:path` pair
+  # the runner mounts whole. `detect_kind` and `deps_paths_for_kind` are one mapping
+  # in this file, so the kind a starter was written for and the paths the runner
+  # mounts cannot drift apart (`docs/runtime/dependency-volumes`).
+  WORKSPACE_KIND="$(detect_kind "$WORKSPACE")"
+  DEPS_MOUNTS=()
+  DEPS_VOLUMES=()
+  local deps_path deps_volume
+  while IFS= read -r deps_path; do
+    [ -n "$deps_path" ] || continue
+    deps_volume="$(deps_volume_name "$deps_path")"
+    DEPS_VOLUMES+=("$deps_volume")
+    DEPS_MOUNTS+=("$deps_volume:$deps_path")
+  done < <(deps_paths_for_kind "$WORKSPACE_KIND")
   MONCHO_DIR="$WORKSPACE/.moncho"
   # The watcher that picks a selection up from the workspace and puts it on the host
   # clipboard (bin/lib/clipboard-watch.sh). Its pid lives with the rest of the runner's

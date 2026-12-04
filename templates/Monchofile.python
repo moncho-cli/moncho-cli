@@ -9,20 +9,29 @@ RUN apk add --no-cache python3 py3-pip python3-dev build-base
 
 WORKDIR /app
 
-# Install into the image so a fresh container is ready to work. A virtualenv under
-# the workspace would be shadowed by the bind mount, which is why this installs
-# system-wide inside the image.
-#
+# Dependencies live in a virtualenv at /opt/venv — *outside* the workspace, so the bind
+# mount over /app cannot hide it, and moncho-cli shadows it with a named volume
+# (bin/lib/common.sh#deps_paths_for_kind) so a `pip install` at run time is durable and
+# writable for the mapped uid. A venv under the workspace would be shadowed and lost.
+RUN python3 -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+
 # The workspace is copied *before* the install, not a named dependency file. A COPY
 # whose source does not exist fails the build, and no single filename is guaranteed
 # here: detect_kind() sends a pyproject.toml or setup.py project to this starter too,
 # and requirements.txt may be absent from either. `COPY . .` matches by construction.
 COPY . .
-RUN if [ -f requirements.txt ]; then \
-      pip install --no-cache-dir --break-system-packages -r requirements.txt; \
+RUN /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+ && if [ -f requirements.txt ]; then \
+      /opt/venv/bin/pip install --no-cache-dir -r requirements.txt; \
     elif [ -f pyproject.toml ]; then \
-      pip install --no-cache-dir --break-system-packages .; \
+      /opt/venv/bin/pip install --no-cache-dir .; \
     fi
 
-# Optional: a project-local virtualenv the agent should activate itself.
-# RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -r requirements.txt
+# The agent runs as the mapped host uid, which is neither root nor the image's owner of
+# /opt/venv, so the venv has to be world-writable for `pip install <pkg>` to work at run
+# time. The image installed the tree; the volume root is chmodded by the runner.
+RUN chmod -R a+rwX /opt/venv
+
+# Optional: an extra interpreter for a second toolchain.
+# RUN apk add --no-cache py3-virtualenv

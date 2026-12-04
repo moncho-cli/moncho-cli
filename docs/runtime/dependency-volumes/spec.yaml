@@ -1,0 +1,48 @@
+id: runtime/dependency-volumes
+domain: runtime
+title: The dependency volumes a project's packages live in
+status: active
+summary: >
+  The workspace is bind-mounted over /app, so a dependency tree the image installed is
+  hidden unless it is layered back on top — and the layer has to be writable by the mapped
+  uid and has to outlive the run (--rm would otherwise take it). The runner derives the
+  paths from the project's kind (deps_paths_for_kind, beside detect_kind so the starters
+  and the runner share one mapping), names a volume per workspace and path
+  (deps_volume_name, moncho-deps-<hash>-<slug>), and mounts each as volume:path in bind
+  mode. A named volume is kept between runs and seeded from the image while empty, so the
+  image's tree wins and survives; ensure_deps_writable then runs one throwaway root
+  container to chmod each mount root (a fresh volume arrives root:root 0755, and docker
+  seeds contents rather than the directory's own mode), and refresh_deps_volumes removes
+  them from the build path so a rebuild re-seeds them instead of shadowing the new image
+  for ever. An anonymous volume — the shape start.sh still uses — fails all three.
+code:
+  - path: bin/lib/common.sh
+    symbols: [detect_kind, deps_paths_for_kind, deps_volume_name, resolve_workspace]
+  - path: bin/lib/container.sh
+    symbols: [build_run_args, ensure_deps_writable, refresh_deps_volumes, run_container, start_container, show_status]
+  - path: bin/lib/image.sh
+    symbols: [build_project_image]
+  - path: bin/lib/uninstall.sh
+    symbols: [uninstall_purge]
+  - path: templates/Monchofile.node
+  - path: templates/Monchofile.python
+  - path: templates/Monchofile.go
+  - path: templates/Monchofile.minimal
+tests:
+  - path: tests/dependency-volumes.test.js
+    cases:
+      - "a project's dependency directory is a named volume, not an anonymous one"
+      - "the dependency volume is scoped to the workspace and to the path"
+      - "the dependency mount roots are made writable for the mapped uid before the agent starts"
+      - "copy mode has no dependency volume to make writable"
+      - "a failed dependency chmod warns instead of aborting the run"
+      - "a rebuild removes the dependency volume so the new image re-seeds it"
+      - "status names each dependency volume and where it is mounted"
+      - "--purge removes the dependency volumes as well as the state volumes"
+      - "the library survives being sourced on its own, with no workspace resolved"
+      - "stop removes the container but never asks docker to take its volumes"
+      - "the only volume removal in the lifecycle is the deliberate rebuild refresh"
+      - "the same workspace resolves to the same volumes, so a restart reattaches its tree"
+  - path: tests/templates.test.js
+    cases:
+      - "each starter installs into a path the runner mounts for its kind"

@@ -435,8 +435,9 @@ That is the loop to prefer, because it is the same image the agent runs in.
 
 A host run — `npm test` with Node installed on your machine — is the opt-out, not the
 flow. It works, but it needs Node on the host, which the container loop does not. The
-container's `/app/node_modules` is a volume seeded from the image, so the suite resolves
-the same dependencies the agent does.
+container's `/app/node_modules` is a **named** volume seeded from the image and kept
+between runs, so the suite resolves the same dependencies the agent does — and a package
+installed during a session is still there next time.
 
 The host run is the opt-out, not the flow: nothing in the maintainer's loop needs Node
 on the host.
@@ -463,9 +464,11 @@ session history, one per workspace. Take them too with:
 moncho-cli uninstall --purge --yes
 ```
 
-`--purge` removes every `moncho-agent:*` and `moncho-project:*` image and every
-`moncho-state-*` volume, and stops any container Moncho left running. It needs `--yes`
-because the volumes are not recoverable.
+`--purge` removes every `moncho-agent:*` and `moncho-project:*` image, every
+`moncho-state-*` volume and every `moncho-deps-*` volume, and stops any container Moncho
+left running. It needs `--yes` because the state volumes are your session history and
+cannot be recovered; a dependency volume is rebuilt from its image on the next run, so
+nothing is lost by taking it.
 
 If the installation is already broken, half-removed, or `moncho-cli` is no longer on
 `PATH`, the installer carries the same job — it is not part of the payload it installs,

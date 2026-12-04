@@ -63,17 +63,9 @@ TEMPLATE_KINDS="node python go minimal"
 # invisible because the root tree happens to hold the older one.
 template_dir() { printf '%s/templates' "${PAYLOAD_DIR:-${MONCHO_HOME:-}}"; }
 
-# What the project looks like, by the markers each ecosystem leaves in a repository
-# root. The answer preselects the menu and nothing else: detection never writes a file
-# on its own, because a wrong guess would be a silent mistake.
-detect_kind() {
-  local dir="$WORKSPACE"
-  if [ -f "$dir/package.json" ]; then printf 'node'
-  elif [ -f "$dir/pyproject.toml" ] || [ -f "$dir/requirements.txt" ] || [ -f "$dir/setup.py" ]; then printf 'python'
-  elif [ -f "$dir/go.mod" ]; then printf 'go'
-  else printf 'minimal'
-  fi
-}
+# `detect_kind` moved to bin/lib/common.sh: the *runner* needs the same answer, because
+# the dependency directories it mounts depend on the kind, and one mapping is what keeps
+# a starter and the runner from disagreeing about where a language keeps its packages.
 
 print_templates() {
   local kind index=0

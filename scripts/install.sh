@@ -309,6 +309,12 @@ uninstall() {
   log "Session state was left in place too: one volume per workspace you ran it in."
   log "That is the agent's conversation history, so removing it is your call:"
   log "  docker volume ls --filter name=moncho-state- --format '{{.Name}}' | xargs -r docker volume rm"
+  # Dependency trees are a third kind of leftover, and unlike the other two they are not
+  # history: each is rebuilt from its image on the next run (`docs/runtime/dependency-volumes`).
+  log ""
+  log "Each workspace also keeps a dependency volume per language (node_modules, .venv, …)."
+  log "Nothing is lost by removing those; they are seeded from the image again on the next run:"
+  log "  docker volume ls --filter name=moncho-deps- --format '{{.Name}}' | xargs -r docker volume rm"
 }
 
 main() {

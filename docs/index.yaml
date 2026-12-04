@@ -94,6 +94,7 @@ specs:
   - runtime/published-ports
   - runtime/session-worktrees
   - runtime/session-live
+  - runtime/dependency-volumes
   - context/working-time
   - context/item-collapse
   - context/chunkpaction

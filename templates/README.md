@@ -45,5 +45,34 @@ bases are accepted; a Debian base would break the appended instructions).
    your instructions, which is what makes it impossible to override; a `CMD` would be
    handed to that entrypoint as arguments. A Monchofile that declares either is refused.
 
+## Where a starter installs dependencies
+
+A starter installs its dependencies **into the image**, at a path the runner mounts a
+**named** volume over, so the tree survives the run and is writable by the uid the
+container runs as. The mapping from a kind to those paths is one function,
+`bin/lib/common.sh#deps_paths_for_kind`, beside `detect_kind` — so a starter and the
+runner cannot disagree about where a language keeps its packages.
+
+| Kind | Paths the runner mounts | What a starter therefore installs into |
+| ---- | ----------------------- | -------------------------------------- |
+| `node` | `/app/node_modules` | `npm ci` (the starter chmods the tree world-writable) |
+| `python` | `/opt/venv` | `python3 -m venv /opt/venv`, then `/opt/venv/bin/pip install` |
+| `go` | `/go/pkg/mod`, `/go/build-cache` | `GOPATH=/go` / `GOCACHE=/go/build-cache` |
+| `minimal` | *(none)* | nothing: a project with no toolchain gets no directory moncho invented |
+
+Two consequences for a starter author, and they are the whole point:
+
+- **Install into that path, not under `/tmp` or the workspace.** The workspace is
+  bind-mounted over `/app`, so a tree under it is hidden; `/tmp` is inside the container,
+  so it is gone when the run ends. A cache outside the mounted paths is a cache that
+  never survives.
+- **Make your tree writable for the mapped uid.** The container runs as *your* uid, not
+  root, so a root-owned tree refuses a run-time `npm install` / `pip install` / `go get`.
+  The starter's `chmod -R a+rwX` is what allows it; the runner chmods the volume *root*
+  (`docs/runtime/dependency-volumes`), which the image cannot reach.
+
+The full mechanism — why the volume is named rather than anonymous, and how a rebuild
+re-seeds it — is in `docs/runtime/dependency-volumes`.
+
 Everything else is an ordinary Dockerfile. See `agent/tmp/distributing.md` for the full
 spec, `moncho-cli help` for the commands, and `demos/README.md` for a run-through.

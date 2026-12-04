@@ -9,15 +9,23 @@ RUN apk add --no-cache make
 
 WORKDIR /app
 
-# Dependencies are installed in the image so the container starts ready to work; the
-# workspace is bind-mounted over /app at run time, and an anonymous volume shadows
-# this node_modules so the tree that belongs to the container keeps winning.
+# Dependencies are installed in the image so the container starts ready to work. The
+# workspace is bind-mounted over /app at run time, and moncho-cli shadows this
+# /app/node_modules with a *named* volume (bin/lib/common.sh#deps_paths_for_kind): the tree
+# the image built keeps winning, and it survives the run — which an anonymous volume, the
+# old shape here, did not. Install into it, then make it writable for the mapped uid: the
+# agent runs as the host uid, so a root-owned tree refuses `npm install` at run time.
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+RUN chmod -R a+rwX /app/node_modules
 
 # Files the image itself should carry. `moncho-cli run` overlays the workspace, so
 # this matters mainly for --copy-files and --do-not-mount.
 COPY . .
+
+# The npm cache is kept out of the workspace on purpose and is deliberately ephemeral:
+# moncho-cli points npm_config_cache at /tmp/.npm in the appended tail (bin/lib/image.sh),
+# so a stale cache never outlives its container and never lands in your checkout.
 
 # Optional: anything the agent should see as pre-installed.
 # RUN npm install -g typescript

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 /**
  * The shipped Monchofile starters, checked for the failure that cannot be seen until
@@ -21,7 +22,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const templateDir = path.join(root, 'templates');
 
-/** The one marker `bin/lib/template.sh#detect_kind` needs to pick each starter. */
+/** The one marker `bin/lib/common.sh#detect_kind` needs to pick each starter. */
 const MINIMAL_PROJECT = {
   'Monchofile.node': ['package.json'],
   // detect_kind() answers `python` for pyproject.toml, requirements.txt *or* setup.py,
@@ -98,3 +99,42 @@ for (const name of templates) {
     }
   });
 }
+
+/**
+ * The runner mounts a named volume over each dependency path a kind declares
+ * (`docs/runtime/dependency-volumes`), so a starter has to install into exactly those
+ * paths — a tree built anywhere else is hidden by the bind mount, or belongs to root and
+ * refuses the mapped uid. The mapping is real code (`bin/lib/common.sh`), so the suite
+ * reads it from there rather than restating it; a starter and the runner cannot drift.
+ */
+const STARTER_KIND = {
+  'Monchofile.node': 'node',
+  'Monchofile.python': 'python',
+  'Monchofile.go': 'go',
+};
+
+/** The dependency paths the runner mounts for a kind, by sourcing the real library. */
+function depsPathsForKind(kind) {
+  const library = path.join(root, 'bin/lib/common.sh');
+  const result = spawnSync('bash', ['-c', [
+    'set -euo pipefail',
+    `source ${JSON.stringify(library)}`,
+    `deps_paths_for_kind ${JSON.stringify(kind)}`,
+  ].join('\n')], { encoding: 'utf-8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.split('\n').filter(Boolean);
+}
+
+test('each starter installs into a path the runner mounts for its kind', () => {
+  for (const [name, kind] of Object.entries(STARTER_KIND)) {
+    const text = fs.readFileSync(path.join(templateDir, name), 'utf-8');
+    const paths = depsPathsForKind(kind);
+    assert.ok(paths.length > 0, `${kind} must have at least one dependency path`);
+    for (const target of paths) {
+      assert.ok(
+        text.includes(target),
+        `${name} must install into ${target}, the path the runner mounts for ${kind}`
+      );
+    }
+  }
+});

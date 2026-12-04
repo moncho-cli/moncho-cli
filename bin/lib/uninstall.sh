@@ -36,9 +36,10 @@ MONCHO_HOME (default ~/.config/moncho-cli). The Docker images and the state volu
 left alone unless --purge is given.
 
 Options:
-  --purge    also remove the moncho-agent and moncho-project images, and every
-             moncho-state-* volume. The volumes hold your session history, so this
-             needs --yes as well.
+  --purge    also remove the moncho-agent and moncho-project images, every
+             moncho-state-* volume and every moncho-deps-* volume. The state volumes
+             hold your session history, so this needs --yes as well; a dependency
+             volume is rebuilt from its image on the next run.
   --yes, -y  agree to --purge without asking again
 
 Your project directories are never touched: a Monchofile, a .env.moncho and a .moncho/
@@ -78,6 +79,18 @@ uninstall_purge() {
     # shellcheck disable=SC2086
     docker volume rm $volumes >/dev/null 2>&1 || true
     log "Removed $(printf '%s\n' "$volumes" | wc -l | tr -d ' ') state volume(s): your session history"
+  fi
+
+  # The dependency trees too. Nothing is lost by removing them: each is seeded from its
+  # project image, and the next run rebuilds it (`docs/runtime/dependency-volumes`). Leaving
+  # them would strand one large `node_modules` per workspace with nothing left to seed it,
+  # since the images went above.
+  local deps
+  deps="$(docker volume ls -q --filter name=moncho-deps- 2>/dev/null || true)"
+  if [ -n "$deps" ]; then
+    # shellcheck disable=SC2086
+    docker volume rm $deps >/dev/null 2>&1 || true
+    log "Removed $(printf '%s\n' "$deps" | wc -l | tr -d ' ') dependency volume(s): rebuilt on the next run"
   fi
 }
 
@@ -126,11 +139,12 @@ uninstall_moncho() {
     uninstall_purge
   else
     log ""
-    log "The Docker images and the session volumes were left in place. To remove them:"
+    log "The Docker images and the volumes were left in place. To remove them:"
     log "  moncho-cli uninstall --purge --yes"
     log "(do it before this command is gone, or use:)"
     log "  docker image rm \$(docker images -q --filter reference='moncho-agent:*' --filter reference='moncho-project:*')"
     log "  docker volume ls --filter name=moncho-state- --format '{{.Name}}' | xargs -r docker volume rm"
+    log "  docker volume ls --filter name=moncho-deps-  --format '{{.Name}}' | xargs -r docker volume rm"
   fi
 
   # The tree last, and through `exec`: when the runner being run *is* the installed copy,

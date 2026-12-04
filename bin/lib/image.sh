@@ -112,6 +112,13 @@ build_project_image() {
     --label "moncho.workspace=$WORKSPACE" \
     --label "moncho.fingerprint=$fingerprint" \
     "$WORKSPACE"
+  # A named dependency volume is seeded from the image only while it is empty, so the image
+  # just built would otherwise be shadowed for ever by the tree of the one before it
+  # (`bin/lib/container.sh#refresh_deps_volumes`). Guarded with `declare -F` because this
+  # library is also sourced on its own by probes that never load container.sh, under `set -u`.
+  if declare -F refresh_deps_volumes >/dev/null 2>&1; then
+    refresh_deps_volumes
+  fi
 }
 
 # Build when the image is missing, when the base image or the Monchofile changed, or
