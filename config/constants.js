@@ -33,6 +33,47 @@ export const BASE_URL = RAW_BASE_URL;
 export const API_KEY = process.env.OPENAI_API_KEY || "";
 export const MODEL = process.env.OPENAI_MODEL || "qwen3.6:35b-a3b-q4_K_M";
 
+/** A trimmed environment value, or `null` when it is blank or unset. */
+function toOptionalString(value) {
+  const raw = String(value ?? '').trim();
+  return raw === '' ? null : raw;
+}
+
+/**
+ * The model a **vision** call names, or the configured default when none is set.
+ *
+ * The model an install works with is usually a text one, and asking it to look at a
+ * picture is asking for a 400 rather than an answer. A vision call therefore needs a
+ * model that can see, and which one that is is a property of the install rather than of
+ * this code — so `VISION_MODEL` names it and the call carries the name
+ * (`api/ollama.js#callOllama`).
+ *
+ * Unset falls back to `MODEL`: an install whose default model *is* multimodal (a modern
+ * local model, most hosted ones) then needs no second variable at all, and one whose
+ * model cannot see gets the provider's own clear refusal instead of a silently empty
+ * description. A blank value reads as unset, the same rule every knob here follows.
+ */
+export const VISION_MODEL = toOptionalString(process.env.VISION_MODEL) || MODEL;
+
+/**
+ * The default ceiling on one image handed to a provider, in bytes of the **file**.
+ *
+ * A request body carrying an image is billed and shipped in base64, which is a third
+ * larger again, so the file bound is what keeps one call from becoming a multi-megabyte
+ * upload. Five mebibytes is above every ordinary screenshot, photo and diagram and well
+ * under the per-image limits the hosted providers publish.
+ */
+export const IMAGE_MAX_BYTES_DEFAULT = 5 * 1024 * 1024;
+
+/**
+ * How large one image file may be before it is refused rather than sent, in bytes.
+ *
+ * Configurable through `IMAGE_MAX_BYTES`, normalised like the other bounds: `0`, `off`,
+ * `none` and `unlimited` remove the ceiling, an unusable value falls back to the default
+ * rather than silently removing it.
+ */
+export const IMAGE_MAX_BYTES = toTokenCap(process.env.IMAGE_MAX_BYTES, IMAGE_MAX_BYTES_DEFAULT);
+
 /**
  * The `User-Agent` a provider call carries, when the user configures one.
  *
@@ -42,8 +83,7 @@ export const MODEL = process.env.OPENAI_MODEL || "qwen3.6:35b-a3b-q4_K_M";
  * because an empty header is not a request anyone means to send.
  */
 function toUserAgent(value) {
-  const raw = String(value ?? '').trim();
-  return raw === '' ? null : raw;
+  return toOptionalString(value);
 }
 
 /**

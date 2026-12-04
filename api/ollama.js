@@ -5,6 +5,7 @@ import { resolveProjectPath } from '../utils/path-safety.js';
 import { recordProviderFailure } from './provider-diagnostics.js';
 import { normalizeResponse } from './provider-response.js';
 import { readStream } from './stream-reader.js';
+import { applyImages } from './image-content.js';
 import { renderFileLineLimit, unresolvedPlaceholders } from '../utils/file-size-budget.js';
 import { providerThrottle, retryDelayMs, parseRetryAfter } from '../utils/provider-throttle.js';
 import { getSession } from '../utils/host.js';
@@ -221,8 +222,14 @@ export function buildHeaders(userAgent = USER_AGENT, sessionKey = null) {
   return headers;
 }
 
-export function buildBody(messages, tools, stream, baseUrl = BASE_URL) {
-  const body = { model: MODEL, messages, stream };
+export function buildBody(messages, tools, stream, baseUrl = BASE_URL, { model = MODEL } = {}) {
+  // A message carrying an image is rendered in the dialect the surface being called reads,
+  // and the neutral `images` field never leaves this function
+  // (`api/image-content.js#applyImages`, `docs/agent/image-reading`). Ollama's *native*
+  // surface is the one that takes a bare base64 array; its OpenAI-compatible surface, and
+  // every other provider, takes content parts.
+  const rendered = applyImages(messages, { nativeImages: isOllamaProvider(baseUrl) && !isOpenAiCompatibleSurface(baseUrl) });
+  const body = { model, messages: rendered, stream };
   const toolList = Array.isArray(tools) ? tools : [];
   if (toolList.length > 0) body.tools = toolList;
   // The sampling temperature is sent only when the user configured one, so the
@@ -264,11 +271,16 @@ export { normalizeUsage } from './provider-response.js';
  *   error }` before a failed attempt is retried. A recovered attempt is *news*, not
  *   history, so the host shows it in the transient notice overlay instead of
  *   leaving an error line in the transcript forever (app/notice-overlay.js).
+ * @param {string} [options.model] the model this call names, overriding the configured
+ *   one. A **vision** call uses it: the model that looks at a picture is usually not the
+ *   model the session works with, so `tools/read_image.js` passes
+ *   `config/constants.js#VISION_MODEL` here and the rest of the session is untouched.
  */
 export async function callOllama(messages, tools, isStreaming = false, signal = null, options = {}) {
   const {
     systemPrompt = true,
     onRetry = null,
+    model = MODEL,
     // An explicit override wins over the computed wait, unchanged from before the throttle
     // existed (`retryDelayMs: 1` is how a suite skips the sleep). When it is absent the
     // wait is computed, `Retry-After` first (utils/provider-throttle.js#retryDelayMs).
@@ -314,7 +326,7 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
         const response = await fetch(BASE_URL, {
           method: "POST",
           headers: buildHeaders(USER_AGENT, affinityKey),
-          body: JSON.stringify(buildBody(ollamaMessages, tools, false)),
+          body: JSON.stringify(buildBody(ollamaMessages, tools, false, BASE_URL, { model })),
           signal,
         });
 
@@ -351,7 +363,7 @@ export async function callOllama(messages, tools, isStreaming = false, signal = 
         const response = await fetch(BASE_URL, {
           method: "POST",
           headers: buildHeaders(USER_AGENT, affinityKey),
-          body: JSON.stringify(buildBody(ollamaMessages, tools, true)),
+          body: JSON.stringify(buildBody(ollamaMessages, tools, true, BASE_URL, { model })),
           signal,
         });
 

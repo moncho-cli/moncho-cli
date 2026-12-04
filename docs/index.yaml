@@ -44,6 +44,7 @@ specs:
   - agent/project-rules
   - agent/web-fetch
   - agent/web-search
+  - agent/image-reading
   - context/secret-masking
   - context/token-accounting
   - context/compaction

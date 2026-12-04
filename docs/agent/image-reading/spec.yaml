@@ -1,0 +1,56 @@
+id: agent/image-reading
+domain: agent
+title: Reading an image as inference, never as conversation bytes
+status: active
+summary: >
+  read_image hands a picture to a vision-capable model and returns that model's
+  description, so an image is inference material and never a conversation chunk: a tool
+  chunk is re-sent on every later call and stored in the session, so pixels there would
+  be paid for for the rest of the conversation. api/image-content.js owns the per-surface
+  placement — an OpenAI-compatible endpoint reads content parts
+  ({ type: 'image_url', image_url: { url } } beside { type: 'text' }), Ollama's native
+  /api/chat reads a bare images array of base64 strings — and applyImages() takes the
+  surface as an argument rather than guessing, while a message with no image comes back by
+  identity so a picture-free conversation is unchanged. The media type is sniffed from the
+  file's own magic number (sniffImageMediaType, IMAGE_MEDIA_TYPES) rather than trusted from
+  its name, mediaTypeForPath() reading the extension only so a refusal can say what the
+  name claimed, and the size is checked with fs.statSync before the read so an oversized
+  file is refused rather than loaded (checkImageSize, IMAGE_MAX_BYTES). The vision call
+  names its own model (VISION_MODEL, callOllama's { model } override), runs as an internal
+  call ({ systemPrompt: false }) with a neutral instruction (VISION_SYSTEM_PROMPT,
+  buildVisionMessages, DEFAULT_IMAGE_QUESTION), and every refusal is the structured JSON
+  envelope the other tools answer with, the sandbox running first.
+code:
+  - path: api/image-content.js
+    symbols: [IMAGE_MEDIA_TYPES, sniffImageMediaType, mediaTypeForPath, buildImageDataUrl, buildImagePart, buildTextPart, checkImageSize, applyImages]
+  - path: tools/read_image.js
+    symbols: [DEFAULT_IMAGE_QUESTION, VISION_SYSTEM_PROMPT, buildVisionMessages, definition, execute]
+  - path: api/ollama.js
+    symbols: [buildBody, callOllama, isOllamaProvider]
+  - path: config/constants.js
+    symbols: [VISION_MODEL, IMAGE_MAX_BYTES, IMAGE_MAX_BYTES_DEFAULT]
+  - path: app/tool-palette.js
+    symbols: [TOOL_FAMILIES, toolFamily]
+tests:
+  - path: tests/image-content.test.js
+    cases:
+      - the media type is sniffed from the bytes, not the file name
+      - the extension is only a fallback for what the name claims
+      - the data URL and the content part carry the media type and the bytes
+      - the size bound refuses an oversized image and never silently drops the ceiling
+      - a message with no image is returned by identity, so nothing changes for it
+      - an image becomes content parts on the OpenAI-compatible surface
+      - "an image becomes a bare base64 array on Ollama's native surface"
+      - buildBody places the image where the surface being called reads it
+      - a vision call names its own model without disturbing the configured one
+  - path: tests/read-image.test.js
+    cases:
+      - "the vision messages carry the image in the neutral shape and the caller's question"
+      - read_image sends the image to the vision model and returns its inference
+      - "the bytes never reach the result: the chunk is prose, not a data URL"
+      - a caller question is what the vision model is asked
+      - the media type comes from the bytes, so a lying extension does not matter
+      - a non-image file is refused as unsupported, with the name it claimed
+      - a missing file and a directory are refused with their own codes
+      - a path outside the project is refused by the sandbox, before anything is read
+      - a provider failure is a structured refusal, not a thrown error
