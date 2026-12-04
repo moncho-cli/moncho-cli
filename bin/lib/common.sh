@@ -20,6 +20,15 @@ log() { printf '%s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+# A human-facing line from a function whose **stdout is a return value**.
+#
+# `log` writes to stdout, which is right for a command that prints prose and nothing else.
+# It is wrong for the few functions a caller captures with `$(...)` — `create_worktree`
+# returns a path, and a `log` line inside it would be captured as part of that path. Those
+# functions use `note`, so the path is the only thing on stdout and the prose still reaches
+# the terminal.
+note() { printf '%s\n' "$*" >&2; }
+
 # The version the payload was staged at, or `dev` when it was never staged — which
 # is what makes a checkout usable without an installer run.
 moncho_version() {

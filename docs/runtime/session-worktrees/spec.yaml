@@ -1,0 +1,101 @@
+id: runtime/session-worktrees
+domain: runtime
+title: Parallel sessions, one worktree each
+status: active
+summary: >
+  Two monchos could not run in one workspace, and the blocker was the runner rather than the
+  agent: resolve_workspace derives the container name, image and state volume from $PWD
+  alone, and run_container refuses while that container is up. The agent holds no lock and
+  sessions are already isolated per folder. moncho-cli session <name> runs a second agent
+  process inside the container that is already up, with its cwd set to a git worktree of its
+  own on branch moncho/<name> under .moncho/worktrees/. The cwd is what isolates the state:
+  every state path is relative and resolved against process.cwd(), so thinking.md, the log and
+  the session folders all land inside that worktree and no new env knob is needed.
+  --relative-paths (git 2.48+) is load-bearing, because the container sees the workspace at
+  /app while a default worktree writes an absolute gitdir pointer; a git too old for the flag
+  is refused by name. The runner passes the worktree and branch through docker exec -e and the
+  session block states them, conditionally so an ordinary session's block stays
+  byte-identical. docker exec is used rather than a second docker run because the name is
+  derived from $PWD. The container's read-only .git shadow stays: the agent never commits, and
+  every read it performs works through it, while making it writable would cost the fence.
+  Because the agent cannot commit, the host is what turns a session's tree into a commit: a
+  session is ready to integrate when its newest checklist reads "status: done" and no live
+  marker names it, and integrate_worktree commits the tree on its own branch and merges it
+  --no-ff into the main checkout, refusing a dirty checkout before committing anything and
+  leaving a conflict in progress rather than aborting it.
+code:
+  - path: bin/lib/worktree.sh
+    symbols: [worktree_root, worktree_git_supports_relative, safe_worktree_name, worktree_path, worktree_branch, worktree_exists, worktree_base, create_worktree, list_worktrees, remove_worktree, worktree_ready, worktree_checklist_done, worktree_session_live, worktree_latest_task, worktree_commit_session, integrate_worktree]
+  - path: bin/lib/container.sh
+    symbols: [attach_session, build_run_args, is_headless_run]
+  - path: bin/lib/git.sh
+    symbols: [ensure_local_excludes, workspace_git_root, add_exclude_pattern]
+  - path: bin/lib/subcommand.sh
+    symbols: [is_external_subcommand, external_subcommand_name, run_external_subcommand]
+  - path: bin/lib/common.sh
+    symbols: [note, resolve_workspace, container_running]
+  - path: bin/moncho-cli
+  - path: utils/session-context.js
+    symbols: [formatSessionBlock, sessionBlockMessage, SESSION_MARKER]
+  - path: utils/session-version.js
+    symbols: [sessionWorktree, WORKTREE_ENV, BRANCH_ENV]
+tests:
+  - path: tests/session-worktrees.test.js
+    cases:
+      - "a session gets a worktree of its own on its own branch"
+      - "the .git pointer is relative, so the worktree survives the container path"
+      - "rejoining a session reuses its worktree rather than recreating it"
+      - "a session name that could escape the worktree directory is refused"
+      - "a workspace that is not a repository is refused, naming the reason"
+      - "git too old for --relative-paths is refused rather than half-done"
+      - "a name whose branch already exists is refused rather than overwritten"
+      - "the sessions of a workspace are listed, and only its own"
+      - "removing a session keeps its branch, because that is where the work is"
+      - "removing with --delete-branch refuses a branch holding unmerged commits"
+      - "removing a session that does not exist warns instead of failing"
+      - "a session worktree hides moncho files from git, not just in the root checkout"
+      - "session list names the sessions of this workspace"
+      - "session list says so when there are none"
+      - "a bare session is a usage error rather than a guess"
+      - "session attaches a second agent into the running container, at the worktree"
+      - "session attaches without a new container, which is what makes it parallel"
+      - "session refuses when no container is running, naming the way to start one"
+      - "session remove cleans up a worktree and keeps its branch"
+      - "session is a command moncho-cli owns, never a companion lookup"
+      - "the agent flags still reach the agent through session"
+      - "the session context block names the branch a session is working on"
+      - "an ordinary session block is unchanged by the worktree support"
+      - "the worktree and branch are read from the environment the runner sets"
+      - "the container still shadows .git read-only, which a session worktree does not need changed"
+  - path: tests/session-worktree-sync.test.js
+    cases:
+      - "a session whose checklist reads done and whose process is gone is ready to integrate"
+      - "a finished checklist that changed nothing is reported as having nothing to integrate"
+      - "a session still running is never ready, whatever its checklist says"
+      - "a live marker naming a dead process is a crash, not a running session"
+      - "a checklist that is not done, and one that is missing, are each refused with a reason"
+      - "\"status: done\" is read as a whole word, so a checklist that says \"not done\" is refused"
+      - "the newest session of a worktree is the checklist that is read"
+      - "integrating a finished session commits its work and merges it into the checkout"
+      - "an unfinished session is refused by the sync, and --force overrides it"
+      - "a dirty checkout is refused before anything is committed, so a refusal changes nothing"
+      - "a session that already committed by hand is merged without an empty commit"
+      - "session status names the readiness of every session, using the same rule the sync enforces"
+      - "session status says so when a workspace has no sessions at all"
+      - "session sync merges a finished session through the real entry point"
+      - "session sync refuses an unfinished session without --force, naming the override"
+      - "a session whose checklist reads done and whose process is gone is ready to integrate"
+      - "a finished checklist that changed nothing is reported as having nothing to integrate"
+      - "a session still running is never ready, whatever its checklist says"
+      - "a live marker naming a dead process is a crash, not a running session"
+      - "a checklist that is not done, and one that is missing, are each refused with a reason"
+      - "\"status: done\" is read as a whole word, so a checklist that says \"not done\" is refused"
+      - "the newest session of a worktree is the checklist that is read"
+      - "integrating a finished session commits its work and merges it into the checkout"
+      - "an unfinished session is refused by the sync, and --force overrides it"
+      - "a dirty checkout is refused before anything is committed, so a refusal changes nothing"
+      - "a session that already committed by hand is merged without an empty commit"
+      - "session status names the readiness of every session, using the same rule the sync enforces"
+      - "session status says so when a workspace has no sessions at all"
+      - "session sync merges a finished session through the real entry point"
+      - "session sync refuses an unfinished session without --force, naming the override"

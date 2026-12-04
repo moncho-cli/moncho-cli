@@ -1,6 +1,7 @@
 import { listSessions, loadSession, describeSession, migrateStoredSession, sessionChunks, sessionStamps, sessionItems, sessionUsage, sessionModeState, sessionSkin, sessionTaskContent, sessionPlanContent } from '../utils/session-store.js';
 import { readConversationLog, readConversationLogMeta } from '../utils/conversation-log-store.js';
 import { runningVersion, sessionVerdict, sessionVersionRefusal } from '../utils/session-version.js';
+import { isLive } from '../utils/session-live.js';
 import { formatUsageRows, normalizeModelUsage } from '../utils/usage-stats.js';
 import { workCommand } from './work-command.js';
 import { compactCommand } from './compact-command.js';
@@ -129,7 +130,7 @@ export function sessionsCommand() {
     description: 'list stored conversations and continue one',
     aliases: ['resume'],
     async run(ctx = {}) {
-        const { arg = '', dir = undefined, choose, manager, version = runningVersion(), options = {} } = ctx;
+        const { arg = '', dir = undefined, liveDir = undefined, choose, manager, version = runningVersion(), options = {} } = ctx;
         const summaries = listSessions({ dir });
 
       if (summaries.length === 0) {
@@ -156,6 +157,20 @@ export function sessionsCommand() {
 
       if (!picked || picked.error) {
         return { ok: false, code: 'UNREADABLE', message: `Session ${picked?.id} cannot be read (${picked?.error}).` };
+      }
+
+      // A session another process is holding cannot be claimed (`docs/runtime/session-live`).
+      // This is the rule that makes parallel sessions safe: the registry is what turns "two
+      // monchos, each in its own worktree" into "two monchos, each in its own conversation",
+      // because the alternative is two processes saving over each other's turns. The refusal
+      // names the holder so the user knows which one to go back to.
+      if (isLive(picked.id, { dir: liveDir })) {
+        return {
+          ok: false,
+          code: 'SESSION_LIVE',
+          message: `Session ${picked.id} is open in another running session.`,
+          sessions: summaries,
+        };
       }
 
       // The version gate (`docs/runtime/session-version`, `docs/runtime/session-compat`).

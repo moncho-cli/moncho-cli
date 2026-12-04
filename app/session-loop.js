@@ -4,6 +4,7 @@ import { formatCommandResult } from './json-display.js';
 import { reloadConversation } from './session-replay.js';
 import { registerSession, clearSession } from '../utils/host.js';
 import { ensureTrackingFiles } from '../utils/tracking-store.js';
+import { moveLive } from '../utils/session-live.js';
 import { rememberAppliedSkin, restoreSessionSkin } from './skin-host.js';
 import { readChecklist } from './work-drive.js';
 import { LOOP_REASK_MAX } from '../config/constants.js';
@@ -170,7 +171,11 @@ export async function handleCommand(input, {
     //    upgraded conversation is to start again. `close` is how a command says so, and
     //    the loop honours it through the same save-and-exit path the `exit` sentinel uses.
     if (typeof sessions?.adopt === 'function' && result.id) {
+      const previousId = sessions.id;
       sessions.adopt(result.id, { createdAt: result.createdAt ?? undefined, pin: result.monchoVersion });
+      // The process now holds a different conversation, so the live marker follows it
+      // (`docs/runtime/session-live`): the old id is freed and the moved one claimed.
+      moveLive(previousId, result.id);
     }
     for (const line of formatCommandResult(result)) log(line);
     if (result.close && typeof closeRequested === 'function') closeRequested();
@@ -186,7 +191,13 @@ export async function handleCommand(input, {
     // untouched on disk and `/sessions` still lists it.
     let newId = null;
     if (typeof sessions?.rotate === 'function') {
+      const previousId = sessions.id;
       newId = sessions.rotate();
+      // `/new` starts a second conversation, so the process is no longer holding the first:
+      // the marker moves with the identity, or the session just left would stay marked live
+      // for as long as this process runs and could never be reopened
+      // (`docs/runtime/session-live`).
+      moveLive(previousId, newId);
       // The registry still points at the *previous* session object, so it is cleared
       // before the fresh one is registered: otherwise `ensureTrackingFiles()` would
       // re-seed the old folder and the new session would have no checklist of its own.
@@ -230,10 +241,13 @@ export async function handleCommand(input, {
     else reloadConversation(chunks, { log, stamps });
 
     if (result.resumed?.id && typeof sessions?.adopt === 'function') {
+      const previousId = sessions.id;
       sessions.adopt(result.resumed.id, {
         createdAt: result.resumed.createdAt,
         model: result.resumed.model,
       });
+      // The claim moved to the conversation just opened (`docs/runtime/session-live`).
+      moveLive(previousId, result.resumed.id);
       // Register the resumed session with the host so task/plan content is available
       if (result.taskContent !== undefined || result.planContent !== undefined) {
         registerSession(sessions, result.taskContent, result.planContent);

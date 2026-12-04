@@ -18,7 +18,7 @@
 
 # The commands this program implements itself. Anything else that is not a flag is a
 # companion. Kept as one string so the functions below cannot disagree about the set.
-MONCHO_CLI_BUILTINS="run start stop shell build status uninstall help"
+MONCHO_CLI_BUILTINS="run start stop shell build status session uninstall help"
 
 # Is the first word a request for a companion tool?
 #

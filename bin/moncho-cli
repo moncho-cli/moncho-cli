@@ -57,6 +57,8 @@ SCRIPT_DIR="$(cd "$(dirname "$ENTRY_SOURCE")" && pwd -P)"
 . "$SCRIPT_DIR/lib/template.sh"
 # shellcheck source=lib/git.sh
 . "$SCRIPT_DIR/lib/git.sh"
+# shellcheck source=lib/worktree.sh
+. "$SCRIPT_DIR/lib/worktree.sh"
 # shellcheck source=lib/uninstall.sh
 . "$SCRIPT_DIR/lib/uninstall.sh"
 # shellcheck source=lib/subcommand.sh
@@ -88,6 +90,15 @@ CONTINUE="0"
 # argument grammar would be a second place for that grammar to drift.
 AGENT_ARGS=()
 
+# The `session` subcommand's own words: the action (`list`, `remove`, or the default
+# create-or-join) and the session name. Kept apart from `AGENT_ARGS` because they are this
+# program's grammar, not the agent's — the agent never sees them.
+SESSION_WORD=""
+SESSION_NAME=""
+# `session sync --force`: integrate a session whose checklist is not finished, or which is
+# still marked live. Off by default — the readiness signal is the point of the command.
+SESSION_FORCE=""
+
 # A companion tool's name and its arguments, when the first word names one
 # (docs/runtime/cli-subcommands). Defaulted to empty so the ordinary path through
 # `parse_args` never has to ask whether they were set.
@@ -105,6 +116,9 @@ Commands:
   start     run detached in the background
   stop      stop and remove the container for this directory
   shell     open a shell inside the running container
+  session   run a second agent in the running container, in a worktree of its own
+            'session <name>' creates or rejoins one, 'session list' names them,
+            'session remove <name>' cleans one up (its branch is kept)
   build     build this project's image (and the agent base image if missing)
   status    print what this directory resolves to
   uninstall remove the installation (no docker, no download; --purge takes the
@@ -215,6 +229,30 @@ parse_args() {
       --prompt=*) AGENT_ARGS+=("$1"); shift ;;
       --exec=*|--turns=*|--mode=*) AGENT_ARGS+=("$1"); shift ;;
       -h|--help) COMMAND="help"; shift ;;
+      # `session` carries this program's own positional words (`list`, `remove`, a name),
+      # not the agent's. They are taken here, in order, and never reach `AGENT_ARGS` — the
+      # agent has no grammar for them (docs/runtime/session-worktrees).
+      session)
+        COMMAND="session"; shift
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              list|remove|status|sync) SESSION_WORD="$1"; shift ;;
+              # `--force` belongs to `session sync` alone: it overrides the readiness signal.
+              # Taken here rather than left to the agent because the agent has no such flag.
+              --force)
+                [ "${SESSION_WORD:-}" = "sync" ] || die "--force is only for 'moncho-cli session sync'"
+                SESSION_FORCE="--force"; shift ;;
+              # Anything that looks like a flag belongs to the *agent* (`--exec`, `--turns`,
+              # `--prompt`, `--mode`), not to `session`: stop taking words and let the outer
+              # loop read it, so the two grammars cannot disagree about who owns a flag.
+              -*) break ;;
+            *)
+              [ -z "$SESSION_NAME" ] || die "'moncho-cli session' takes one session name"
+              SESSION_NAME="$1"; shift
+              ;;
+          esac
+        done
+        ;;
       *) die "unknown argument '$1' (try 'moncho-cli help')" ;;
     esac
   done
@@ -288,6 +326,10 @@ main() {
     run|start) ensure_provider_configured; require_docker; run_container_or_start ;;
     stop) require_docker; stop_container ;;
     shell) require_docker; open_shell ;;
+    # A session works in a worktree of this repository, so it needs one — but unlike
+    # `build`/`run`/`start` it must not go through `prepare_workspace_git`, whose
+    # `is_agent_checkout` branch would exit before `session list` could print anything.
+    session) require_docker; session_command ;;
     status) show_status ;;
     *) die "unknown command '$COMMAND'" ;;
   esac
@@ -300,6 +342,101 @@ run_container_or_start() {
   else
     run_container
   fi
+}
+
+# `session status`: which sessions are finished and ready to integrate, and why not.
+#
+# The readiness rule is `bin/lib/worktree.sh#worktree_ready`, asked here for every session so
+# the answer the user reads is the *same* answer `session sync` enforces — a report that
+# disagreed with the gate would be worse than no report.
+session_status_command() {
+  local name reason
+  local -a names=()
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    names+=("$name")
+  done < <(list_worktrees)
+
+  if [ "${#names[@]}" -eq 0 ]; then
+    log "No sessions for this workspace yet."
+    return 0
+  fi
+
+  log "Sessions for $WORKSPACE:"
+  for name in "${names[@]}"; do
+    if reason="$(worktree_ready "$name")"; then
+      log "  $name  ready to integrate  (moncho-cli session sync $name)"
+    else
+      log "  $name  not ready: $reason"
+    fi
+  done
+}
+
+# `session`: run a second agent in the container that is already up, in a worktree of its own
+# (docs/runtime/session-worktrees).
+#
+# The workspace is resolved before this is reached, so `$WORKSPACE` is the host path the
+# container sees as `/app`. Three words:
+#
+#   session <name>          create (or rejoin) that session's worktree and attach to it
+#   session list            name the sessions this workspace has
+#   session status          say which sessions are finished and ready to integrate
+#   session sync <name>     merge a finished session into this checkout (--force overrides)
+#   session remove <name>   remove a session's worktree, keeping its branch
+#
+# A bare `session` with no name is a usage error rather than a guess: a name is what makes
+# the worktree and the branch, so there is nothing sensible to invent on the user's behalf.
+session_command() {
+  case "${SESSION_WORD:-}" in
+    list)
+      local name
+      local -a names=()
+      # `mapfile` is bash 4+; macOS ships 3.2, so the loop is the portable spelling.
+      while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        names+=("$name")
+      done < <(list_worktrees)
+      if [ "${#names[@]}" -eq 0 ]; then
+        log "No sessions for this workspace yet."
+        log "Start one with 'moncho-cli session <name>' (the container must be running)."
+        return 0
+      fi
+      log "Sessions for $WORKSPACE:"
+      for name in "${names[@]}"; do
+        log "  $name  ($(worktree_branch "$name"))"
+      done
+      ;;
+    status)
+      session_status_command
+      ;;
+    remove)
+      [ -n "${SESSION_NAME:-}" ] || die "'moncho-cli session remove' needs a session name"
+      remove_worktree "$SESSION_NAME"
+      ;;
+    status)
+      session_status_command
+      ;;
+    sync)
+      [ -n "${SESSION_NAME:-}" ] || die "'moncho-cli session sync' needs a session name"
+      integrate_worktree ${SESSION_FORCE:+"$SESSION_FORCE"} "$SESSION_NAME"
+      ;;
+    '')
+      [ -n "${SESSION_NAME:-}" ] || die "'moncho-cli session' needs a name
+       moncho-cli session <name>          start (or rejoin) a session
+       moncho-cli session list            name the sessions here
+       moncho-cli session status          say which are finished and ready to integrate
+       moncho-cli session sync <name>     merge a finished session into this checkout
+       moncho-cli session remove <name>   remove a session's worktree"
+      # The worktree is created on the *host* — it is a git operation on the user's
+      # repository, and the container could not create it (the workspace is mounted, but the
+      # repository's .git is read-only there, and `git worktree add` must write refs).
+      local worktree
+      worktree="$(create_worktree "$SESSION_NAME")"
+      ensure_local_excludes
+      attach_session "$worktree"
+      ;;
+    *) die "unknown 'moncho-cli session' action '$SESSION_WORD'" ;;
+  esac
 }
 
 main "$@"

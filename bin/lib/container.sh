@@ -185,11 +185,40 @@ is_headless_run() {
   return 1
 }
 
+# Clear the live-session registry of this workspace (`docs/runtime/session-live`).
+#
+# The registry records which session a *running* process holds, and the agent judges a
+# marker stale by asking whether its pid is alive. That test is sound on a host and wrong
+# across a container boundary: pids inside a container start at 1 every time, so a
+# container that was killed leaves a marker naming pid 1, and the next container's agent is
+# **also** pid 1 — a stale claim that looks permanently live, and a session nobody can ever
+# open again.
+#
+# So the registry is cleared whenever a container is created or started: at that moment
+# nothing from a previous container is running, whatever its markers say. `.moncho/` is
+# inside the workspace, so the markers are the host's own files and are removed here rather
+# than through the container. `--state-in-repo` keeps the registry in the checkout the same
+# way it keeps the sessions, and the same clear applies.
+#
+# A **session worktree** has a registry of its own, inside the worktree (the agent's state
+# is cwd-scoped, `docs/runtime/session-worktrees`), so each one is cleared too — a worktree
+# left behind by a killed container would otherwise hold a marker naming pid 1 for ever.
+reset_live_registry() {
+  local dir
+  for dir in "$WORKSPACE/.moncho/live" "$WORKSPACE"/.moncho/worktrees/*/.moncho/live; do
+    [ -d "$dir" ] || continue
+    rm -f "$dir"/*.json 2>/dev/null || true
+  done
+}
+
 # `run`: foreground, disposable, and it refuses to fight a container that is already
 # up for this workspace — start.sh's behaviour, one workspace at a time.
 run_container() {
   ensure_project_image
   ensure_state_writable
+  # A container is about to exist, so nothing from a previous one is running: any marker
+  # left behind names a pid this container will reuse (see reset_live_registry).
+  reset_live_registry
   if container_running; then
     die "a container for this project is already running ($CONTAINER_NAME):
        attach to it with 'docker start -ai $CONTAINER_NAME',
@@ -258,6 +287,8 @@ run_container() {
 start_container() {
   ensure_project_image
   ensure_state_writable
+  # Same reason as run_container: a started container reuses pid numbers from 1.
+  reset_live_registry
   if container_running; then
     die "container $CONTAINER_NAME is already running"
   fi
@@ -312,6 +343,70 @@ open_shell() {
     flags+=(-it)
   fi
   docker exec "${flags[@]}" -u "$(id -u)" "$CONTAINER_NAME" sh
+}
+
+# Run a **second** agent process inside the container that is already running, with its cwd
+# set to one session's worktree (`bin/lib/worktree.sh`). This is the "run two monchos at once"
+# seam: one container, several agent processes, each in its own working tree.
+#
+# Why `docker exec` and not a second `docker run`: the container name, image and state volume
+# are all derived from `$PWD` (`bin/lib/common.sh#resolve_workspace`), so a second `docker run`
+# in the same workspace collides on the name — which is exactly the refusal `run_container`
+# raises. `exec` joins the container that is already up, and that is the whole mechanism: no
+# new container, no new volume, no name to invent.
+#
+# The cwd is the load-bearing part. Every state path the agent uses is *relative*
+# (`agent/sessions`, `agent/logs`, `agent/thinking.md`, the tracking pair) and is resolved
+# through the sandbox against `process.cwd()` (`utils/path-safety.js`). With `-w` set to the
+# session's worktree, each process's state lands inside its own worktree — so two sessions
+# cannot collide on `thinking.md` or the log, and neither can reach the other's conversation.
+#
+# The agent's own arguments (`--exec`, `--turns`, `--prompt`, `--mode`) travel after the
+# entrypoint exactly as they do on `docker run` (`docs/runtime/run-flags`): the image's
+# ENTRYPOINT is `node /opt/moncho-cli/main.js`, so everything after it is the agent's argv.
+attach_session() {
+  local worktree="$1"
+  shift
+  container_running || die "no container is running for this project
+       start one first: 'moncho-cli start' (or 'moncho-cli run' in another terminal)"
+
+  # The worktree is a *host* path; the container sees the workspace at /app, so the cwd has
+  # to be translated rather than passed through. `$WORKSPACE` is the host prefix of the
+  # container's /app, and a worktree is always inside it.
+  case "$worktree" in
+    "$WORKSPACE"/*) ;;
+    *) die "session worktree $worktree is not inside the workspace ($WORKSPACE)" ;;
+  esac
+  local container_wd="/app/${worktree#"$WORKSPACE"/}"
+  # The branch the session is on, so the agent can be *told* it is on one
+  # (`utils/session-context.js`). The runner created the worktree and knows the branch; the
+  # agent could not infer it from the cwd, and a model that does not know another agent may
+  # be editing the same repository would treat this tree as the only one.
+  local branch
+  branch="$(worktree_branch "${worktree##*/}")"
+
+  local -a flags=(-i)
+  # A tty only when there is one: a `--exec`-style run takes the line CLI, and a TUI painted
+  # into a pipe would corrupt whatever captured it (the same rule `run_container` applies).
+  if [ -t 0 ] && ! is_headless_run; then
+    flags+=(-it)
+  fi
+
+  log "Joining $CONTAINER_NAME as a second session in $container_wd"
+  # The clipboard watcher belongs to the *first* run; a second session writes its own
+  # `.moncho.clipboard.*` files inside its worktree, and the running watcher picks them up
+  # (it watches the workspace root, and a worktree is inside it).
+  #
+  # The agent's arguments come **after** the entrypoint, exactly as they do on `docker run`:
+  # everything before the container name is a docker flag, and an `--exec` placed there would
+  # be read by docker rather than by the agent. `${arr[@]+"${arr[@]}"}` because the array is
+  # empty in the ordinary interactive case and an empty expansion is unbound under `set -u`
+  # on bash 3.2 (macOS).
+  docker exec "${flags[@]}" -u "$(id -u)" -w "$container_wd" \
+    -e "MONCHO_WORKTREE=$container_wd" \
+    -e "MONCHO_BRANCH=$branch" \
+    "$CONTAINER_NAME" \
+    node /opt/moncho-cli/main.js ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"}
 }
 
 show_status() {

@@ -8,6 +8,7 @@ import { createDefaultCommands } from './app/commands.js';
 import { listStoredSessions } from './app/session-recorder.js';
 import { sessionsCommand } from './app/commands.js';
 import { canOpenSession, runningVersion } from './utils/session-version.js';
+import { markLive, clearLive, activeSessions } from './utils/session-live.js';
 import { createSkinSubchat } from './app/skin-subchat.js';
 import { createSkinProposer } from './app/skin-prompt.js';
 import { applyProjectSkin, currentSkin } from './app/skin-host.js';
@@ -322,30 +323,53 @@ async function main() {
     // a session this build may not open at all; an older conversation behind a break nobody
     // can cross is reached through `/sessions`, which migrates it or names the way in.
   if (process.env.MONCHO_CONTINUE === '1') {
-    const resumable = listStoredSessions().find((entry) => canOpenSession(entry, runningVersion()));
-    if (!resumable) {
-      log('[Session] --continue found no session for this version; starting a new one.');
+    // `--continue` means "open the newest session", which is only a well-defined request
+    // while nothing else is running: with a session already open, "the newest" may well be
+    // the one that is live, and opening it would put two processes on one conversation, each
+    // saving over the other's turns (`docs/runtime/session-live`). So it refuses and names
+    // what is running — the way in is `/sessions <id>`, which is a *named* choice and is
+    // itself refused for a session that is live.
+    const running = activeSessions();
+    if (running.length > 0) {
+      log(`[Session] --continue is not available while ${running.length} session(s) are running:`);
+      for (const entry of running) log(`  ${entry.id} (pid ${entry.pid})`);
+      log('  Open a specific one instead: /sessions <id>, or start a parallel session with `moncho-cli session <name>`.');
     } else {
-      const result = await sessionsCommand().run({
-        arg: resumable.id,
-        manager,
-        sessions,
-        log,
-        version: runningVersion(),
-      });
-      if (result.ok && result.code === 'RESUMED') {
-        sessions.adopt(resumable.id, {
-          createdAt: result.resumed?.createdAt,
-          model: result.resumed?.model,
-        });
-        registerSession(sessions, result.taskContent, result.planContent);
-        ensureTrackingFiles();
-        log(`[Session] Continuing ${resumable.id}.`);
+      const resumable = listStoredSessions().find((entry) => canOpenSession(entry, runningVersion()));
+      if (!resumable) {
+        log('[Session] --continue found no session for this version; starting a new one.');
       } else {
-        log(`[Session] --continue could not open ${resumable.id}: ${result.message}`);
+        const result = await sessionsCommand().run({
+          arg: resumable.id,
+          manager,
+          sessions,
+          log,
+          version: runningVersion(),
+        });
+        if (result.ok && result.code === 'RESUMED') {
+          sessions.adopt(resumable.id, {
+            createdAt: result.resumed?.createdAt,
+            model: result.resumed?.model,
+          });
+          registerSession(sessions, result.taskContent, result.planContent);
+          ensureTrackingFiles();
+          log(`[Session] Continuing ${resumable.id}.`);
+        } else {
+          log(`[Session] --continue could not open ${resumable.id}: ${result.message}`);
+        }
       }
     }
   }
+
+  // The session is settled — a fresh one or a resumed one — so it is marked live from here
+  // until the process ends. This is the fact that makes `--continue` safe above and that
+  // `/sessions` reads before claiming a conversation, and it is written *after* the
+  // `--continue` decision so a session that declined to open does not claim the id it named.
+  const liveMark = markLive(sessions.id);
+  if (liveMark.code === 'ALREADY_LIVE') {
+    log(`[Session] ${sessions.id} is already open in pid ${liveMark.heldBy}; this run will save over it.`);
+  }
+  process.on('exit', () => clearLive(sessions.id));
 
   // A tracking update is announced twice, both in the palette's own contrasting colour
   // (app/tracking-block.js): the `[Tracking]` rows say *what happened* ("item X done",

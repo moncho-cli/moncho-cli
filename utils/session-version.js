@@ -39,6 +39,38 @@ export const VERSION_ENV = 'MONCHO_VERSION';
 export const LATEST_VERSION_ENV = 'MONCHO_LATEST_VERSION';
 
 /**
+ * The environment variables the runner uses to say a session runs in its own worktree
+ * (`docs/runtime/session-worktrees`).
+ *
+ * A session joined with `moncho-cli session <name>` runs with its cwd set to a git
+ * worktree on its own branch, and the model has to know it: another agent may be editing
+ * the same repository at the same moment, and a change that reads as "the tree" is really
+ * "this branch". The runner knows both facts (it created them) and the agent cannot infer
+ * the *branch* from a path, so they travel the same way the version does.
+ *
+ * Unset for an ordinary session, which is what keeps its context block byte-identical.
+ */
+export const WORKTREE_ENV = 'MONCHO_WORKTREE';
+export const BRANCH_ENV = 'MONCHO_BRANCH';
+
+/**
+ * The worktree and branch this process is running in, as the runner reports them.
+ *
+ * Both are trimmed and blank reads as absent, so an empty `-e` (which the runner could
+ * pass for a value it could not resolve) is treated as "no worktree" rather than as a
+ * worktree named "".
+ *
+ * @returns {{worktree: string|null, branch: string|null}}
+ */
+export function sessionWorktree(env = process.env) {
+  const read = (name) => {
+    const raw = String(env?.[name] ?? '').trim();
+    return raw === '' ? null : raw;
+  };
+  return { worktree: read(WORKTREE_ENV), branch: read(BRANCH_ENV) };
+}
+
+/**
  * The version this process is running.
  *
  * The runner knows the truth — it is the thing that chose which installed payload to

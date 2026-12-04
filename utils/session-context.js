@@ -1,6 +1,7 @@
 import { getSession } from './host.js';
 import { trackingPaths } from './tracking-store.js';
 import { sessionPath } from './session-store.js';
+import { sessionWorktree } from './session-version.js';
 
 /**
  * The conversation's own identity, handed to the model on every request.
@@ -38,10 +39,10 @@ export const SESSION_MARKER = '[session]';
  * Pure: it takes the facts and answers text, so the wording is unit-testable without a
  * registry or a filesystem.
  *
- * @param {{id?: string, folder?: string, task?: string, plan?: string, record?: string}} session
+ * @param {{id?: string, folder?: string, task?: string, plan?: string, record?: string, branch?: string, worktree?: string}} session
  * @returns {string} the message content, or `''` when a path is missing
  */
-export function formatSessionBlock({ id, folder, task, plan, record } = {}) {
+export function formatSessionBlock({ id, folder, task, plan, record, branch, worktree } = {}) {
   if (!id || !folder || !task || !plan) return '';
   return [
     `${SESSION_MARKER} this conversation's own folder is ${folder}/ — your session id is ${id}.`,
@@ -52,6 +53,19 @@ export function formatSessionBlock({ id, folder, task, plan, record } = {}) {
     'The folder is fixed for the whole conversation: it does not change between turns, and'
       + ' resuming a stored conversation keeps the folder it came from. update_task reports'
       + ' these same paths on every reply.',
+    // A session running in its own worktree (docs/runtime/session-worktrees) is the one
+    // case where the model must know something the paths do not say: another agent may be
+    // working in the same repository at the same time, on a different branch. Stated only
+    // when the runner supplied it, so an ordinary session's block is byte-identical to what
+    // it always was — the block is constant for a session precisely so a provider prompt
+    // cache keeps hitting, and an empty line would change it for everyone.
+    ...(branch
+      ? [
+        `You are working on branch ${branch}${worktree ? ` in the worktree ${worktree}` : ''},`
+          + ' not on the main checkout. Another session may be editing this repository at the'
+          + ' same time; your commits and theirs meet only when a human merges the branches.',
+      ]
+      : []),
   ].join('\n');
 }
 
@@ -74,12 +88,17 @@ export function sessionBlockMessage() {
   const record = typeof session.path === 'string' && session.path
     ? session.path
     : sessionPath(id, dir ? { dir } : {});
+  // The runner says a session runs in its own worktree (`docs/runtime/session-worktrees`);
+  // absent for an ordinary session, which is what leaves the block unchanged.
+  const { worktree, branch } = sessionWorktree();
   const content = formatSessionBlock({
     id,
     folder: paths.folder,
     task: paths.task,
     plan: paths.plan,
     record,
+    branch,
+    worktree,
   });
   return content ? { role: 'system', content } : null;
 }

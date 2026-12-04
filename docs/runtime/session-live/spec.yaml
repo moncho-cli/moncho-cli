@@ -1,0 +1,43 @@
+id: runtime/session-live
+domain: runtime
+title: Which sessions are running
+status: active
+summary: >
+  A session folder says a conversation exists; nothing said whether a process is holding it.
+  While only one moncho could run that was invisible, but once two sessions can run at once
+  it becomes a correctness bug: --continue means "open the newest session", and with one
+  session already open the newest may be that one, so two processes would open one
+  conversation and each save over the other's turns. utils/session-live.js is the missing
+  fact: one marker per running session under .moncho/live/, written with wx so a claim is
+  exclusive, and scoped to the same store it guards rather than shared across worktrees.
+  Liveness is the pid, not the file — a marker whose holder is dead is a crash and is
+  reclaimed, because reading the file alone would let a kill -9 make a session permanently
+  unclaimable. The claim follows the identity, so /new, /sessions and /upgrade do not strand
+  a marker on the conversation the process left. main.js checks before it picks, /sessions
+  refuses a live one with SESSION_LIVE, and the registry is cleared whenever a container is
+  created or started, because pids inside a container start at 1 every time and a stale
+  marker would name the next container's own pid.
+code:
+  - path: utils/session-live.js
+    symbols: [safeLiveId, liveDir, livePath, pidAlive, markLive, readLive, clearLive, liveSessions, activeSessions, sweepStale, isLive, moveLive]
+  - path: main.js
+  - path: app/commands.js
+    symbols: [sessionsCommand]
+  - path: app/session-loop.js
+  - path: bin/lib/container.sh
+    symbols: [reset_live_registry, run_container, start_container]
+  - path: config/constants.js
+    symbols: [LIVE_DIR]
+tests:
+  - path: tests/session-live.test.js
+    cases:
+      - "a claim is exclusive: a second process cannot take a session that is live"
+      - "liveness is the pid: a marker whose process is gone is reclaimed, not locked out"
+      - "activeSessions() answers \"who is running\", and a dead one is swept on request"
+      - "the claim follows the identity when the process changes session"
+      - "clearLive() is idempotent, and an unreadable registry is not an error"
+      - "a session id that could escape the registry is refused, never a path"
+      - "pidAlive() treats EPERM as alive, so a process owned by another user is not mistaken for dead"
+      - "the --continue path refuses while a session is live, and proceeds when none is"
+      - "a session another process holds cannot be claimed through /sessions"
+      - "the registry is cleared when a container is created or started"

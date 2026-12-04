@@ -194,11 +194,20 @@ export function unlockMouse({ screen = null } = {}) {
  * behind the modal.
  *
  * This raises the flag for the duration of the event — so blessed's own dispatcher skips
- * the focused widget — and restores the **exact** value it had on the microtask, which is
- * the modal's mouse-free state. It is deliberately **not** a lease: the lease ledger
- * belongs to claims and restores a remembered lock only when the last lease goes, which
- * is the wrong answer here (it would leave the screen locked and the mouse dead). This is
- * one event's gate and nothing more.
+ * the focused widget — and restores what the **ledger** would say had the gate never run.
+ * It is deliberately **not** a lease: the lease ledger belongs to claims and restores a
+ * remembered lock only when the last lease goes, which is the wrong answer here (it would
+ * leave the screen locked and the mouse dead). This is one event's gate and nothing more.
+ *
+ * The restore is the ledger's opinion, not the value read when the gate went up, and the
+ * difference is the whole bug this shape avoids. A key that **closes** the modal travels
+ * through the program's listeners while the modal still holds its lease, so the gate reads
+ * the lease's own `true` — and then, on the microtask, the lease is released and the gate
+ * writes that stale `true` back. The screen is left locked by a modal that is gone, and
+ * the next keystroke is swallowed by nobody. So the two cases are told apart by the ledger
+ * at restore time: while a lease is still held the value read is right (it is the lease's,
+ * including a viewer modal's mouse-free `false`); once none is, the lock the screen carried
+ * **before any lease took it** is what comes back — which is exactly what a release does.
  *
  * @param {object} [options]
  * @param {object} [options.screen] the blessed screen whose key dispatch is gated
@@ -208,8 +217,14 @@ export function unlockMouse({ screen = null } = {}) {
 export function gateKeysForEvent({ screen = null, defer = queueMicrotask } = {}) {
   if (!screen) return false;
   const before = screen.lockKeys === true;
+  // Read at **schedule** time: the lease that is about to be released still remembers its
+  // own `previousLock` here, and `releaseKeyboard()` deletes that entry as it restores.
+  const unleased = previousLock.has(screen) ? previousLock.get(screen) === true : before;
   screen.lockKeys = true;
-  defer(() => { screen.lockKeys = before; });
+  defer(() => {
+    const held = (screenLeases.get(screen) ?? 0) > 0;
+    screen.lockKeys = held ? before : unleased;
+  });
   return true;
 }
 

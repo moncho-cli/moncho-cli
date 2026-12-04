@@ -506,6 +506,27 @@ export const TASK_FILE = process.env.TASK_FILE || "task.md";
 export const PLAN_FILE = process.env.PLAN_FILE || "implementation_plan.md";
 
 // ---------------------------------------------------------------------------
+// Live sessions (utils/session-live.js)
+// ---------------------------------------------------------------------------
+/**
+ * Where a running session leaves the marker that says it is open
+ * (`docs/runtime/session-live`).
+ *
+ * **Scoped to the same store it guards**, deliberately. `listSessions()` reads
+ * `agent/sessions` relative to the cwd, so the set of sessions a process can *see* is
+ * already cwd-scoped — and a worktree session has a store of its own inside its worktree
+ * (`docs/runtime/session-worktrees`). A registry that reached across worktrees would
+ * report a session as live while the store in front of it could not open that session
+ * anyway; a registry beside the store answers exactly the question that matters — "is
+ * anybody holding a session *I* could claim?".
+ *
+ * Relative, like every other state path, so it resolves through the same sandbox
+ * (`utils/path-safety.js`). Under `.moncho/` because that directory is already excluded
+ * from the user's history (`bin/lib/git.sh#ensure_local_excludes`).
+ */
+export const LIVE_DIR = process.env.MONCHO_LIVE_DIR || ".moncho/live";
+
+// ---------------------------------------------------------------------------
 // Tool batches (docs/agent/tool-multicall)
 // ---------------------------------------------------------------------------
 /**

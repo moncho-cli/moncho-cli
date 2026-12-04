@@ -67,6 +67,23 @@ ensure_local_excludes() {
   # unconditionally is harmless and means a later switch cannot leak a stray file.
   add_exclude_pattern "$file" "${prefix}/agent/"
 
+  # The same three patterns again, anchored to the top level of *any* tree git examines
+  # rather than to the workspace's path from the repository root.
+  #
+  # A session worktree (bin/lib/worktree.sh) is a working tree of its own, with its own top
+  # level, and it reads this one shared exclude file. Ignore patterns are matched relative to
+  # the top level of the tree being examined, so inside a session `/${rel}/agent/` matches
+  # nothing at all — the agent's state would appear as untracked in every parallel session.
+  # `/agent/` is evaluated against the worktree and does match.
+  #
+  # Anchored, never bare: a bare `agent/` would also hide `docs/agent/` (the repository's own
+  # .gitignore says so in as many words), while `/agent/` reaches the top level only. When the
+  # workspace *is* the repository root the two sets are identical and `add_exclude_pattern`
+  # writes each pattern once, so this changes nothing for the ordinary case.
+  add_exclude_pattern "$file" "/.moncho/"
+  add_exclude_pattern "$file" "/.moncho.clipboard.*"
+  add_exclude_pattern "$file" "/agent/"
+
   if [ "${EXCLUDES_ADDED:-0}" -gt 0 ]; then
     log "Kept moncho's own files out of git in $file"
   fi

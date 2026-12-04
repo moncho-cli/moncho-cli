@@ -156,6 +156,27 @@ through `write_file` / `edit_file` / `delete_file` even before the mount is cons
 index write fail noisily, and the flag keeps ordinary read commands quiet. It is harmless in
 `copy`/`none` mode, where nothing is mounted at all.
 
+#### The read-only shadow stays, session worktrees included
+
+A session worktree (`docs/runtime/session-worktrees`) lives under `.moncho/worktrees/<name>`,
+inside the workspace, and shares this one `.git`. It is tempting to conclude that a worktree
+needs `.git` writable — a commit writes the index, objects and refs, all of them inside
+`.git`. It does not, because **the agent never commits**: staging and committing are the
+human's, which is why the read-only shadow and the worktree design do not conflict.
+
+Measured against git 2.54.1 (`tests/session-worktrees.test.js`, "a session worktree does
+every read the agent needs under a read-only .git"), with the whole `.git` tree unwritable
+and `GIT_OPTIONAL_LOCKS=0` set, every operation the agent performs still succeeds
+— `status`, `diff`, `log`, `rev-parse`, `branch --show-current`, `ls-files`, `show`. The two
+that fail are `git add` and `git commit` (`Unable to create …/worktrees/<name>/index.lock`),
+which is exactly the boundary this spec wants: the agent inspects the repository and the user
+commits.
+
+Making `.git` writable would therefore buy nothing and cost the fence. It would require
+shadowing `.git/hooks/` and `.git/config` read-only in turn, and those are the two
+host-executed paths this whole spec exists to keep unwritable — a second, subtler shadow to
+maintain in exchange for a capability moncho deliberately does not have.
+
 ### The state volume has to be made writable, and that is part of the same boundary
 
 The named state volume is mounted at `/app/agent` with the agent running as the host uid
@@ -184,5 +205,6 @@ that arrived with one.
 
 - Implementation: `utils/host-fence.js`, `bin/lib/container.sh`
 - The sandbox it complements: `docs/agent/file-safety`
+- The parallel sessions that share this `.git`: `docs/runtime/session-worktrees`
 - The tracking fence that is a normalisation rather than a refusal: `docs/agent/task-tracking`
 - Proof: `tests/host-fence.test.js`, `tests/container-mount.test.js`
