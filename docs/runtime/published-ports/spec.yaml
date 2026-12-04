@@ -1,0 +1,42 @@
+id: runtime/published-ports
+domain: runtime
+title: Publishing a container port to the host
+status: active
+summary: >
+  The agent works in a container, so a server it starts listens on a port the host cannot
+  reach. MONCHO_PUBLISH is the setting that joins a container port to the host, and it is
+  the one env-file name the runner *reads* rather than forwards: build_env_flags emits
+  `-e NAME`, which is a variable inside the container, while a published port is a `-p`
+  flag on `docker run` that has to exist before the container is created. The env file is
+  sourced as shell (set -a), which is what puts the value in the runner's environment in
+  time for build_run_args. The value is a comma-separated list of specs — PORT,
+  HOST:CONTAINER or IP:HOST:CONTAINER, with an optional /tcp, /udp or /sctp. A bare PORT
+  publishes on 127.0.0.1 rather than 0.0.0.0, so the short form cannot silently put a dev
+  server on the network; whitespace around a spec is stripped, an empty segment is refused
+  before the split that would drop it, and an unusable spec stops the run by name rather
+  than being dropped. Because docker start replays the argv the container was created with,
+  a changed set cannot reach an existing container: the configured host-side ports are
+  compared against the running container's and a mismatch is reported with the way out.
+code:
+  - path: bin/lib/publish.sh
+    symbols: [is_port_number, normalize_publish_spec, build_publish_flags, publish_fail, describe_publish, publish_host_ports, publish_mismatch_notice]
+  - path: bin/lib/container.sh
+    symbols: [build_run_args, run_container, start_container, show_status]
+  - path: bin/lib/env.sh
+    symbols: [load_env_file, build_env_flags]
+  - path: bin/moncho-cli
+  - path: start.sh
+tests:
+  - path: tests/published-ports.test.js
+    cases:
+      - "a bare port publishes on loopback rather than every interface"
+      - "an explicit mapping is taken as written"
+      - "a port outside 1-65535 or a non-numeric field is refused"
+      - "no MONCHO_PUBLISH publishes nothing at all"
+      - "each configured port becomes one -p flag, in order"
+      - "the flags are docker run flags: they precede the image name"
+      - "an unusable MONCHO_PUBLISH stops the run and names the spec"
+      - "status describes the resolved set, and publishes nothing when unset"
+      - "the host-side ports of the set are listed for comparison with the running container"
+      - "start.sh forwards the published ports to docker run"
+      - "start.sh publishes nothing when the env file does not say so"

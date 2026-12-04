@@ -204,6 +204,7 @@ cp .env.moncho.example .env.moncho
 | `LOG_MAX_FILES` | `5` | Rotation chain length, the live file included; `0` turns rotation off |
 | `CLIPBOARD_FILE_KEEP` | `single` | What a saved selection leaves behind: `single` keeps only the last copy, `all` keeps a timestamped history |
 | `TZ` | the host's zone | Passed into the container; read by the C library, not the app, for local times |
+| `MONCHO_PUBLISH` | unset | Ports published from the container to this host; read by the **runner**, not the agent, so an app the agent builds is reachable at `http://localhost:<port>` (see below) |
 
 ### Reaching a host Ollama from the container
 
@@ -217,6 +218,34 @@ OPENAI_MODEL=qwen3.6:35b
 On a Linux host with Docker Desktop, `host.docker.internal` resolves through the
 `--add-host` flag the runner passes. A provider on the open internet needs no gateway at
 all.
+
+### Reaching an app the agent builds, from this host
+
+The two directions are different problems. `--add-host` is the container dialling out; a
+port the agent's app listens on is this host dialling **in**, and that is a `docker run -p`
+flag — so it is `MONCHO_PUBLISH` in the env file, read by the runner before the container is
+created:
+
+```bash
+MONCHO_PUBLISH="8080"          # 127.0.0.1:8080:8080 — loopback only, the safe default
+MONCHO_PUBLISH="3000:8080"     # this host's 3000 → the container's 8080
+MONCHO_PUBLISH="8080, 9000"    # several, comma-separated
+```
+
+Three things decide whether it works, and each is a real way to be confused:
+
+- **The app must bind `0.0.0.0` inside the container, not `127.0.0.1`.** A server on the
+  container's own loopback is reachable only from inside it; `docker run -p` forwards to the
+  container's network interface, not to its `localhost`.
+- **`EXPOSE` in the `Monchofile` publishes nothing.** It is documentation. Publishing is
+  the runner's `-p` flag, which only `MONCHO_PUBLISH` produces.
+- **The container is created once.** `docker start` replays the argv it was created with, so
+  a changed `MONCHO_PUBLISH` does not take effect until `moncho-cli stop` removes the
+  container; the runner warns when the running container's ports differ from the file.
+
+A bare port is published on **loopback only** (`127.0.0.1:8080:8080`), so a dev server you
+started is not reachable from the rest of the network. Write the full `[ip:]host:container`
+spec (for example `0.0.0.0:8080:8080`) when you actually want that.
 
 ## Using the agent
 

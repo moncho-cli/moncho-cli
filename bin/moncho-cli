@@ -43,6 +43,8 @@ SCRIPT_DIR="$(cd "$(dirname "$ENTRY_SOURCE")" && pwd -P)"
 . "$SCRIPT_DIR/lib/common.sh"
 # shellcheck source=lib/env.sh
 . "$SCRIPT_DIR/lib/env.sh"
+# shellcheck source=lib/publish.sh
+. "$SCRIPT_DIR/lib/publish.sh"
 # shellcheck source=lib/provider-guide.sh
 . "$SCRIPT_DIR/lib/provider-guide.sh"
 # shellcheck source=lib/image.sh

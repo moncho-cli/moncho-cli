@@ -91,6 +91,7 @@ specs:
   - runtime/conversation-log
   - runtime/chunk-provenance
   - runtime/logging
+  - runtime/published-ports
   - context/working-time
   - context/item-collapse
   - context/chunkpaction

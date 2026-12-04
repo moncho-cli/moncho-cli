@@ -21,9 +21,11 @@ import { spawnSync } from 'node:child_process';
 
 const root = path.resolve(import.meta.dirname, '..');
 const library = path.join(root, 'bin/lib/container.sh');
-// `build_run_args()` ends by calling `build_env_flags()`, which lives in env.sh — the
-// runner sources both in this order (`bin/moncho-cli`), so the suite does too.
+// `build_run_args()` ends by calling `build_env_flags()` (env.sh) and
+// `build_publish_flags()` (publish.sh) — the runner sources all three, in this order
+// (`bin/moncho-cli`), so the suite does too.
 const envLibrary = path.join(root, 'bin/lib/env.sh');
+const publishLibrary = path.join(root, 'bin/lib/publish.sh');
 
 /** Run a bash snippet that sources the real library and prints the args it built. */
 function runArgs(snippet, { workspace, files = {}, home } = {}) {
@@ -52,6 +54,7 @@ function runArgs(snippet, { workspace, files = {}, home } = {}) {
     'LATEST_VERSION=1.0.0',
     'CONTINUE=0',
     `source ${JSON.stringify(envLibrary)}`,
+    `source ${JSON.stringify(publishLibrary)}`,
     `source ${JSON.stringify(library)}`,
     'build_run_args',
     'printf "%s\\n" "${RUN_ARGS[@]}"',
@@ -249,6 +252,7 @@ function runSyncBack({ delete: withDelete = false, rsync = false } = {}) {
     'PROJECT_IMAGE=moncho-test',
     'ENV_FLAGS=()',
     `source ${JSON.stringify(envLibrary)}`,
+    `source ${JSON.stringify(publishLibrary)}`,
     `source ${JSON.stringify(library)}`,
     'sync_back',
   ].join('\n');
@@ -295,6 +299,7 @@ test('copy mode mounts nothing at all, so there is nothing to shadow', () => {
     'LATEST_VERSION=1.0.0',
     'CONTINUE=0',
     `source ${JSON.stringify(envLibrary)}`,
+    `source ${JSON.stringify(publishLibrary)}`,
     `source ${JSON.stringify(library)}`,
     'build_run_args',
     'printf "%s\\n" "${RUN_ARGS[@]}"',
@@ -327,6 +332,7 @@ test('every prompt source turns the tty off, and the arguments reach the agent v
     'LATEST_VERSION=1.0.0',
     'CONTINUE=0',
     `source ${JSON.stringify(envLibrary)}`,
+    `source ${JSON.stringify(publishLibrary)}`,
     `source ${JSON.stringify(library)}`,
     'for agent_args in "--exec -" "--exec /tmp/task.md" "--prompt do it" "--turns 2"; do',
     '  read -r -a AGENT_ARGS <<< "$agent_args"',

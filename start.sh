@@ -28,6 +28,11 @@ START_DIR="$(cd "$(dirname "$START_SOURCE")" && pwd -P)"
 # not to the list simply never arrived, silently (`CHUNKPACTION_ENABLED` was lost that way).
 # shellcheck source=bin/lib/env.sh
 . "$START_DIR/bin/lib/env.sh"
+# The published ports (`bin/lib/publish.sh`): the one env name the *host* reads rather than
+# forwards. Sourced from the shared library for the same reason as the env rule above — a
+# `-p` line written out here would be the allow-list growing back.
+# shellcheck source=bin/lib/publish.sh
+. "$START_DIR/bin/lib/publish.sh"
 # Where the watcher's pid is recorded, so `stop` can end it. Named after this checkout.
 WATCH_PIDFILE="$START_DIR/.moncho/clipboard-watch.pid"
 
@@ -52,6 +57,8 @@ if [ -r "$MONCHO_ENV_FILE" ]; then
   load_env_file
 fi
 build_env_flags
+# After the file is sourced, so `$MONCHO_PUBLISH` is in this process's environment.
+build_publish_flags
 
 # Build the application image from ./Dockerfile (installs deps incl. `diff`).
 build_image() {
@@ -85,6 +92,7 @@ case "$1" in
       -v /app/node_modules \
       -e MONCHO_MAINTAINER=1 \
       "${ENV_FLAGS[@]}" \
+      "${PUBLISH_FLAGS[@]+${PUBLISH_FLAGS[@]}}" \
       "$IMAGE_NAME" \
       node main.js
     echo "Container started: $CONTAINER_NAME"
@@ -117,6 +125,7 @@ case "$1" in
       -v /app/node_modules \
       -e MONCHO_MAINTAINER=1 \
       "${ENV_FLAGS[@]}" \
+      "${PUBLISH_FLAGS[@]+${PUBLISH_FLAGS[@]}}" \
       "$IMAGE_NAME" \
       node main.js
     clipboard_watch_stop "$WATCH_PIDFILE"

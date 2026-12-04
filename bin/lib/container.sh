@@ -113,6 +113,15 @@ build_run_args() {
     RUN_ARGS+=("${ENV_FLAGS[@]}")
   fi
 
+  # Published ports, the one env-file name the runner *reads* instead of forwarding
+  # (docs/runtime/published-ports, bin/lib/publish.sh). They come before the image name
+  # because they are docker's flags, not the agent's arguments, and a `docker run -p` has to
+  # be decided at creation — which is also why an existing container cannot be re-pointed.
+  build_publish_flags
+  if [ "${#PUBLISH_FLAGS[@]}" -gt 0 ]; then
+    RUN_ARGS+=("${PUBLISH_FLAGS[@]}")
+  fi
+
   # The agent has to know which version it *is* (to pin a session and to refuse another
   # version's) and which is the newest installed (what `/upgrade` moves a session to).
   # The runner knows both; the agent cannot see the installation from inside the
@@ -200,12 +209,16 @@ run_container() {
        remove it with 'moncho-cli stop' and run again."
     fi
     log "Reusing the existing container $CONTAINER_NAME"
+    build_publish_flags
+    publish_mismatch_notice
     clipboard_watch_start "$WORKSPACE" "$WATCH_PIDFILE" 0
     docker start -ai "$CONTAINER_NAME"
     clipboard_watch_stop "$WATCH_PIDFILE"
     return 0
   fi
 
+  build_publish_flags
+  publish_mismatch_notice
   build_run_args
   local -a disposable=(--rm)
   # --sync-files needs the container to outlive the run: it is the thing copied back.
@@ -250,6 +263,11 @@ start_container() {
   fi
   if container_exists; then
     log "Starting the existing container $CONTAINER_NAME"
+    # The ports are whatever the container was *created* with: `docker start` replays that
+    # argv, so a changed MONCHO_PUBLISH cannot reach it. Say so rather than leave the user
+    # waiting on a port that will never open.
+    build_publish_flags
+    publish_mismatch_notice
     docker start "$CONTAINER_NAME" >/dev/null
     log "Started: $CONTAINER_NAME"
     clipboard_watch_start "$WORKSPACE" "$WATCH_PIDFILE" 1
@@ -308,6 +326,8 @@ show_status() {
   fi
   log "mount         $MOUNT_MODE"
   log "env file      ${ENV_FILE:-(none: $WORKSPACE/.env.moncho is absent)}"
+  build_publish_flags
+  log "publish       $(describe_publish || true)"
   log "installed at  ${MONCHO_HOME:-}"
   # Which tree this run actually uses. With one version the two name the same path; with
   # several, this is the line that says which code is running.

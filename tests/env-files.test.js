@@ -105,9 +105,11 @@ test('.env and .env.moncho.example declare the same settings, so neither flow is
 test('every setting either example declares is one something actually reads', () => {
   // An example file that documents a name nothing reads is a promise the app does not keep.
   // `TZ` is the documented exception: no JavaScript reads it, the C library does, which is
-  // what makes a stamp or a log date local. Everything else must be read by the app.
+  // what makes a stamp or a log date local. Everything else must be read by the app — or, for
+  // a name the *host runner* reads rather than the agent (`MONCHO_PUBLISH`, which becomes a
+  // `docker run -p` flag), by the shell that sources the file before the container exists.
   const NOT_READ_BY_APP = new Set(['TZ']);
-  const source = [
+  const jsSource = [
     'app', 'api', 'config', 'tools', 'utils', 'main.js',
   ].flatMap((entry) => {
     const absolute = path.join(root, entry);
@@ -118,12 +120,28 @@ test('every setting either example declares is one something actually reads', ()
       .map((name) => fs.readFileSync(path.join(absolute, String(name)), 'utf-8'));
   }).join('\n');
 
+  // The runner and the maintainer flow are shell, and a shell variable is spelled `$NAME`
+  // (or `${NAME}`). These are the files the two example files are written for, so a name
+  // that reaches a `docker run` flag has to be found here, not mistaken for unread.
+  const shellFiles = [
+    path.join(root, 'start.sh'),
+    ...fs.readdirSync(path.join(root, 'bin'), { recursive: true })
+      .map((name) => path.join(root, 'bin', String(name)))
+      .filter((file) => fs.statSync(file).isFile()),
+  ];
+  const shellSource = shellFiles.map((file) => fs.readFileSync(file, 'utf-8')).join('\n');
+  const shellReads = (name) => (
+    shellSource.includes(`$${name}`) || shellSource.includes(`\${${name}}`)
+  );
+
   const declared = new Set([
     ...declaredNames(path.join(root, '.env.example')),
     ...declaredNames(path.join(root, '.env.moncho.example')),
   ]);
   const unread = [...declared].filter((name) => (
-    !NOT_READ_BY_APP.has(name) && !source.includes(`process.env.${name}`)
+    !NOT_READ_BY_APP.has(name)
+      && !jsSource.includes(`process.env.${name}`)
+      && !shellReads(name)
   ));
   assert.deepEqual(unread, [], `declared but never read: ${unread.join(', ')}`);
 });
