@@ -1,0 +1,34 @@
+id: protocol/nudelblase-host
+domain: protocol
+title: The nudelblase host — the endpoint bound to a live session
+status: active
+summary: >
+  The host supplies the endpoint's injected seams from the running process: the stored
+  session to read, the front end to inject a prompt into, and the turn state to report. One
+  process holds one session, so a poll naming another session is still read — a board may
+  inventory every conversation from one endpoint — while a prompt for a session this process
+  does not hold is refused rather than queued. A remote prompt reaches the loop through the
+  same seam a typed one takes, and the host remembers what it injected so a prompt whose
+  turn has not yet written its first chunk cannot start the same turn twice. A failed turn
+  is recorded and reported as an error phase, and cleared by the next turn that lands.
+  Listening is opt-in and the socket is closed when the loop ends, and the bearer token is
+  checked with 401 told apart from 403.
+code:
+  - path: app/nudelblase-host.js
+    symbols: [createNudelblaseHost]
+  - path: app/session-loop.js
+    symbols: [runSessionLoop, askForPrompt, isExitInput]
+  - path: config/constants.js
+    symbols: [NUDELBLASE_PORT, NUDELBLASE_TOKEN, normalizeNudelblasePort, normalizeNudelblaseToken]
+tests:
+  - path: tests/nudelblase-host.test.js
+    cases:
+      - "the host injects a prompt for the session it holds, through the front end"
+      - "a prompt for a session this process does not hold is refused, not queued"
+      - "the same prompt is injected once, even before the store has recorded it"
+      - "a turn in flight reads as working, and an idle session as idle"
+      - "a failed turn is reported as an error phase, and a landed turn clears it"
+      - "a session this process does not hold is never reported as working here"
+      - "the endpoint requires the token when one is set, and tells 401 from 403"
+      - "the host exposes the handler and never listens unless a port was asked for"
+      - "reset() forgets what was injected, so a resumed conversation is not deduped against it"

@@ -112,3 +112,6 @@ specs:
   - maintainer/version-bump
   - maintainer/git-rule
   - maintainer/lint
+  - protocol/nudelblase-object
+  - protocol/nudelblase-endpoint
+  - protocol/nudelblase-host

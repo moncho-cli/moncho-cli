@@ -1,0 +1,312 @@
+import http from 'node:http';
+
+import {
+  buildReply,
+  mergeReply,
+  replyIsEmpty,
+} from '../utils/nudelblase/exchange.js';
+import {
+  MEDIA_TYPE,
+  SESSION_HEADER,
+  STATUS,
+  corsHeaders,
+  isBatch,
+} from '../utils/nudelblase/protocol.js';
+import { describeResult, validateNudelblase, validateReply } from '../utils/nudelblase/validate.js';
+import {
+  chunksToMessages,
+  messagesMissingFrom,
+  newUserMessages,
+  resolveSessionId,
+  stateFromSession,
+} from './nudelblase-bridge.js';
+
+/**
+ * The nudelblase endpoint — moncho as a protocol **agent** (`noodles.md` §3, §11).
+ *
+ * The endpoint is a **polling view over a stored session plus an injection point**. It
+ * holds no conversation of its own: the session record is the truth, and every answer is
+ * computed from it. That is what makes the endpoint and disk discovery the same thing —
+ * a peer reading `agent/sessions/<id>/context.json` sees exactly what a peer polling this
+ * endpoint is told.
+ *
+ * The exchange is the protocol's, not a new one:
+ *
+ *  - the holder POSTs a whole nudelblase (or an array of them);
+ *  - the endpoint answers with a **partial** nudelblase carrying the messages the holder
+ *    is missing, or `204` when there is nothing to add;
+ *  - a new user message is **injected** into the running conversation through the seam it
+ *    is given, and the reply says `state: working` — the result arrives on a later poll,
+ *    which is what the holder is doing anyway.
+ *
+ * Nothing here reaches into the model path: the endpoint never calls a provider. It hands
+ * a prompt to the loop and reads the session back, so the agent's own behaviour is
+ * untouched.
+ */
+
+/**
+ * The default port: `null` means "do not listen", so the endpoint is opt-in and a
+ * session that never asked for one never opens a socket. `0` is a real request for an
+ * ephemeral port, which is what a test wants.
+ */
+export const DEFAULT_PORT = null;
+
+/** The largest body the endpoint will read, so a peer cannot exhaust memory. */
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/** Read a request body, bounded. Answers `null` when the cap is exceeded. */
+function readBody(request, { maxBytes = MAX_BODY_BYTES } = {}) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    let stopped = false;
+
+    request.on('data', (piece) => {
+      if (stopped) return;
+      size += piece.length;
+      if (size > maxBytes) {
+        stopped = true;
+        resolve({ ok: false, code: 'TOO_LARGE' });
+        return;
+      }
+      chunks.push(piece);
+    });
+    request.on('end', () => {
+      if (stopped) return;
+      resolve({ ok: true, text: Buffer.concat(chunks).toString('utf-8') });
+    });
+    request.on('error', () => {
+      if (stopped) return;
+      stopped = true;
+      resolve({ ok: false, code: 'READ_FAILED' });
+    });
+  });
+}
+
+/** Write one JSON answer, with the CORS headers a browser holder needs (§4.4). */
+function sendJson(response, status, payload) {
+  const body = payload === undefined ? '' : `${JSON.stringify(payload, null, 2)}\n`;
+  const headers = {
+    'content-type': MEDIA_TYPE,
+    'content-length': Buffer.byteLength(body),
+    ...corsHeaders(),
+  };
+  response.writeHead(status, headers);
+  response.end(body);
+}
+
+/** `204` carries no body at all — that is what makes it "nothing to add". */
+function sendNoContent(response) {
+  response.writeHead(STATUS.NO_CONTENT, corsHeaders());
+  response.end();
+}
+
+/**
+ * Build the endpoint.
+ *
+ * Every seam is injected, so the whole exchange is provable without a socket, a provider
+ * or a session on disk:
+ *
+ *  - `loadSession(id)` reads a stored conversation back (the real one is
+ *    `utils/session-store.js#loadSession`);
+ *  - `inject(prompt, { sessionId })` hands a new user message to the running
+ *    conversation and answers whether it was taken;
+ *  - `isWorking(sessionId)` reports whether a turn is in flight for that session;
+ *  - `lastError(sessionId)` reports the last turn's failure, if there was one;
+ *  - `authorize(request)` decides whether the caller may speak to this endpoint (§9).
+ */
+export function createNudelblaseEndpoint({
+  loadSession,
+  inject = null,
+  isWorking = () => false,
+  lastError = () => null,
+  authorize = () => ({ ok: true }),
+  log = () => {},
+  maxBodyBytes = MAX_BODY_BYTES,
+} = {}) {
+  if (typeof loadSession !== 'function') {
+    throw new TypeError('createNudelblaseEndpoint needs a loadSession(id) function.');
+  }
+
+  /** The messages a stored session currently holds, or `[]` when there is none. */
+  const currentMessages = (sessionId) => {
+    try {
+      const session = loadSession(sessionId);
+      return chunksToMessages(session?.chunks ?? []);
+    } catch (error) {
+      // A session that does not exist yet is the ordinary first-poll case, not a failure:
+      // the holder is asking about a conversation nobody has started.
+      if (error?.code === 'NOT_FOUND') return [];
+      log(`[Nudelblase] could not read session ${sessionId}: ${error?.message ?? error}`);
+      return [];
+    }
+  };
+
+  /**
+   * One nudelblase in, one reply out.
+   *
+   * The reply is computed from the session, never from the request alone: the holder's
+   * own copy is used only to decide what it is *missing*, which is what makes the answer
+   * idempotent and lets a stateless agent do progressive work.
+   */
+  const answerOne = (object, headerValue) => {
+    const validation = validateNudelblase(object);
+    if (!validation.ok) {
+      return { status: STATUS.BAD_REQUEST, body: { error: 'INVALID_NUDELBLASE', detail: describeResult(validation) } };
+    }
+
+    const resolved = resolveSessionId(object, headerValue);
+    if (!resolved.ok) {
+      return { status: STATUS.BAD_REQUEST, body: { error: resolved.code } };
+    }
+    const sessionId = resolved.id;
+
+    const stored = currentMessages(sessionId);
+    const holderMessages = object.conversation?.messages ?? [];
+
+    // A prompt the session has not seen is new work; one it has seen is a repeat, and a
+    // repeat must not start the same turn twice (`noodles.md` §3.3).
+    const fresh = newUserMessages(object, stored);
+    let injected = 0;
+    for (const message of fresh) {
+      if (typeof inject !== 'function') break;
+      const taken = inject(message.text, { sessionId, messageId: message.id });
+      if (taken) injected += 1;
+    }
+
+    // The reply carries what the holder lacks. After an injection the session has not
+    // moved yet — the turn is only now starting — so the answer is the state, not prose.
+    const missing = messagesMissingFrom(holderMessages, currentMessages(sessionId));
+    const working = Boolean(isWorking(sessionId)) || injected > 0;
+    const error = lastError(sessionId);
+
+    // The state is reported only when it **changed**. A phase is a fact about now, so
+    // sending it on every poll would make every reply non-empty and `204` unreachable —
+    // and a reply that is never empty is a reply that cannot be idempotent
+    // (`noodles.md` §3.2, §3.3).
+    const nextState = stateFromSession({ working, error, since: null });
+    const stateChanged = (object.state?.phase ?? 'unknown') !== nextState.phase
+      || (object.state?.detail ?? null) !== (nextState.detail ?? null);
+
+    const reply = buildReply(object.id, {
+      messages: missing,
+      ...(stateChanged ? { state: nextState } : {}),
+    });
+
+    if (replyIsEmpty(reply)) return { status: STATUS.NO_CONTENT };
+    const check = validateReply(reply);
+    if (!check.ok) {
+      // The agent validates before it answers (`noodles.md` §11). A defect here is the
+      // endpoint's own bug, so it is reported rather than shipped to a board.
+      log(`[Nudelblase] refusing to send an invalid reply: ${describeResult(check)}`);
+      return { status: STATUS.BAD_REQUEST, body: { error: 'INVALID_REPLY', detail: describeResult(check) } };
+    }
+    return { status: STATUS.OK, body: reply };
+  };
+
+  /** A batch in, a batch out, same length and order (§3.4). */
+  const answerBatch = (objects, headerValue) => objects.map((object) => {
+    if (!isObject(object)) return { status: STATUS.BAD_REQUEST, body: { error: 'INVALID_NUDELBLASE' } };
+    const answer = answerOne(object, headerValue);
+    if (answer.status === STATUS.NO_CONTENT) return { id: object.id, status: STATUS.NO_CONTENT };
+    if (answer.status !== STATUS.OK) return { id: object.id, status: answer.status, ...answer.body };
+    return answer.body;
+  });
+
+  const handler = async (request, response) => {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+
+    // The preflight is answered before anything else, because a browser holder cannot
+    // send the real request until it has been (`noodles.md` §4.4).
+    if (request.method === 'OPTIONS') {
+      response.writeHead(STATUS.NO_CONTENT, corsHeaders());
+      response.end();
+      return;
+    }
+
+    if (request.method === 'GET' && url.pathname === '/health') {
+      sendJson(response, STATUS.OK, { ok: true, protocol: 'nudelblase' });
+      return;
+    }
+
+    if (request.method !== 'POST') {
+      sendJson(response, STATUS.METHOD_NOT_ALLOWED, { error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+
+    const auth = authorize(request) ?? { ok: true };
+    if (!auth.ok) {
+      // 401 and 403 are told apart on purpose: "who are you" and "not you" are different
+      // answers, and a peer that conflates them cannot tell a bad token from a bad peer.
+      sendJson(response, auth.code === 'FORBIDDEN' ? STATUS.FORBIDDEN : STATUS.UNAUTHORIZED,
+        { error: auth.code ?? 'UNAUTHORIZED' });
+      return;
+    }
+
+    const contentType = String(request.headers['content-type'] ?? '');
+    if (contentType && !contentType.toLowerCase().includes('json')) {
+      sendJson(response, STATUS.UNSUPPORTED_MEDIA_TYPE, { error: 'UNSUPPORTED_MEDIA_TYPE' });
+      return;
+    }
+
+    const body = await readBody(request, { maxBodyBytes });
+    if (!body.ok) {
+      sendJson(response, body.code === 'TOO_LARGE' ? STATUS.PAYLOAD_TOO_LARGE : STATUS.BAD_REQUEST,
+        { error: body.code });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(body.text);
+    } catch (error) {
+      sendJson(response, STATUS.BAD_REQUEST, { error: 'INVALID_JSON', detail: error.message });
+      return;
+    }
+
+    const headerValue = request.headers[SESSION_HEADER] ?? null;
+
+    if (isBatch(parsed)) {
+      sendJson(response, STATUS.OK, answerBatch(parsed, headerValue));
+      return;
+    }
+
+    if (!isObject(parsed)) {
+      sendJson(response, STATUS.BAD_REQUEST, { error: 'INVALID_NUDELBLASE' });
+      return;
+    }
+
+    const answer = answerOne(parsed, headerValue);
+    if (answer.status === STATUS.NO_CONTENT) sendNoContent(response);
+    else sendJson(response, answer.status, answer.body);
+  };
+
+  return {
+    handler,
+    answerOne,
+    answerBatch,
+    /**
+     * Start listening. `port` of `0` (the default) leaves the endpoint off, so a session
+     * that never asked for one never opens a socket.
+     */
+    listen({ port = DEFAULT_PORT, host = '127.0.0.1' } = {}) {
+      if (port === null || port === undefined) return null;
+      const server = http.createServer((request, response) => {
+        handler(request, response).catch((error) => {
+          log(`[Nudelblase] request failed: ${error?.message ?? error}`);
+          if (!response.headersSent) sendJson(response, STATUS.BAD_REQUEST, { error: 'INTERNAL' });
+          else response.end();
+        });
+      });
+      server.listen(port, host, () => {
+        log(`[Nudelblase] endpoint listening on http://${host}:${port}`);
+      });
+      return server;
+    },
+  };
+}
+
+/** Merge a reply into a held object — re-exported so a holder built here needs one import. */
+export { mergeReply };

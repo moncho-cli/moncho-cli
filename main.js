@@ -37,7 +37,9 @@ import { createCollapseNotifier } from './app/collapse-notice.js';
 import {
   CONTEXT_MAX_LENGTH_OVERRIDE, BASE_URL, API_KEY, MODEL, describeModel,
   APPROACH_MAX_REFUSALS, EMPTY_REPLY_MAX,
+  NUDELBLASE_PORT, NUDELBLASE_TOKEN,
 } from './config/constants.js';
+import { createNudelblaseHost } from './app/nudelblase-host.js';
 import { ensureTrackingFiles } from './utils/tracking-store.js';
 import { resolveContextSize, formatContextLimit } from './utils/context-size.js';
 import { describeCompactionSplit } from './utils/compaction.js';
@@ -283,6 +285,22 @@ async function main() {
   const saveSession = record.saveSession;
   autosave = record.autosave;
 
+  // The nudelblase endpoint (app/nudelblase-host.js, docs/protocol/nudelblase-endpoint):
+  // moncho as a protocol **agent**. It is built over the session recorder, the front end and
+  // the abort manager, and it never touches the model path — it reads the stored session and
+  // hands a remote prompt to the front end through the same seam a typed one takes. Listening
+  // is opt-in (`MONCHO_NUDELBLASE_PORT`), so a session that never asked for an endpoint never
+  // opens a socket.
+  const nudelblase = createNudelblaseHost({
+    sessions,
+    tui,
+    abortManager,
+    token: NUDELBLASE_TOKEN,
+    port: NUDELBLASE_PORT,
+    log,
+  });
+  nudelblase.listen();
+
   // The sub-agent service (app/subagent-service.js, docs/context/subagents): the seam
   // `tools/investigate.js` reaches through the registry. It is built over the parent's own
   // provider call, its read-only tool map and its abort signal, and it owns the two things a
@@ -520,14 +538,25 @@ async function main() {
     saveSession,
     autosave,
     // The turn landed, so whatever the provider recovered from on the way is no
-    // longer worth showing: drop the retry notice now rather than at its TTL.
-    onTurnLanded: () => dismissRetry(),
+    // longer worth showing: drop the retry notice now rather than at its TTL. The
+    // nudelblase endpoint is told too, so a board stops seeing `state: error` the
+    // moment a later turn succeeds (`noodles.md` §2).
+    onTurnLanded: () => {
+      dismissRetry();
+      nudelblase.noteTurnLanded();
+    },
+    // A turn that failed is reported before the failure propagates, so the next poll
+    // answers `state: error` with the reason rather than leaving a bubble looking idle.
+    onTurnError: (error) => nudelblase.noteTurnError(error),
   });
 
   abortManager.dispose();
   // The loop is over, so nothing is left for the mid-turn throttle to write: closing it
   // also cancels a trailing timer that would otherwise fire into a closed session.
   autosave?.close();
+  // The endpoint's socket is closed with the session it serves: a listener outliving the
+  // conversation would answer polls about a session nobody holds any more.
+  nudelblase.server?.close();
   cli.close();
 }
 

@@ -1,0 +1,45 @@
+id: protocol/nudelblase-endpoint
+domain: protocol
+title: The moncho nudelblase endpoint — moncho as a protocol agent
+status: active
+summary: >
+  Moncho speaks the nudelblase protocol as an agent, and the endpoint is a polling view
+  over a stored session plus an injection point rather than a store of its own, so the
+  endpoint and disk discovery are the same thing. It is built entirely from injected seams
+  and never calls a provider, so the agent's own behaviour is untouched. A bridge maps
+  chunks to protocol messages and back, deriving each message id from the chunk's own role
+  and text so a stateless agent can decide what the holder already has. The holder POSTs a
+  whole nudelblase or an array of them and is answered 200 with the messages it is
+  missing, 204 when there is nothing to add, 400 for a document or reply that fails
+  validation, and 401/403 told apart. State is reported only when it changed, which is what
+  keeps 204 reachable and the reply idempotent. A fresh prompt is injected and the reply
+  says working, so the endpoint never blocks on a turn. The session header wins over the
+  node id and an escaping value is refused rather than sanitised, CORS is answered because
+  a browser holder POSTs cross-origin, and listening is opt-in.
+code:
+  - path: app/nudelblase-endpoint.js
+    symbols: [DEFAULT_PORT, MAX_BODY_BYTES, createNudelblaseEndpoint]
+  - path: app/nudelblase-bridge.js
+    symbols: [messageIdFor, chunksToMessages, messagesMissingFrom, newUserMessages, messagesToChunks, resolveSessionId, stateFromSession, PROTOCOL_ROLES]
+tests:
+  - path: tests/nudelblase-endpoint.test.js
+    cases:
+      - "the bridge maps a stored chunk list to protocol messages, skipping tool results"
+      - "a message id is derived from the chunk, so the same chunk always yields the same id"
+      - "messagesMissingFrom answers exactly what the holder lacks"
+      - "newUserMessages is empty for a prompt the session has already seen"
+      - "resolveSessionId prefers the header, falls back to the id, and refuses an escape"
+      - "stateFromSession reports the working, idle and error phases of the agent"
+      - "a poll for a session the holder is already up to date on answers 204"
+      - "a poll answers with the messages the holder is missing, and no state it already has"
+      - "a state that changed is reported, so a board learns the bubble is working"
+      - "a failed turn is reported as an error phase, with the reason in prose"
+      - "a new user message is injected into the session and the reply says working"
+      - "a repeated prompt is not injected twice, so a re-poll starts no second turn"
+      - "an invalid document is refused with 400 rather than merged"
+      - "a batch is answered in the same length and order, with per-entry 204 markers"
+      - "the endpoint answers a real POST over a socket, and 204 carries no body"
+      - "the preflight is answered, so a browser holder can POST cross-origin"
+      - "an unauthorized caller is refused with 401, and a forbidden one with 403"
+      - "a GET to the exchange is refused, and the health route answers"
+      - "the endpoint does not listen at all unless a port is asked for"

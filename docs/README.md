@@ -43,6 +43,10 @@ Domains:
   (`runtime/session-version`) and the compatibility era plus the migrations that carry an
   older record forward (`runtime/session-compat`).
 - `maintainer/` — what a session owes the release: the version bump and how far it must go (`maintainer/version-bump`), and the static gate behind it, where `no-undef` is an error and `no-unused-vars` a warning (`maintainer/lint`).
+- `protocol/` — the nudelblase protocol, the exchange that hands a small unit of work to
+  an agent and gets it back changed: the object itself, its merge and its conformance
+  suite (`protocol/nudelblase-object`), and moncho's own endpoint as a protocol agent
+  (`protocol/nudelblase-endpoint`). The normative specification is `noodles.md`.
 
 ## `spec.yaml` format
 

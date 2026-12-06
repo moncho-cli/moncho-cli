@@ -338,6 +338,11 @@ export async function runSessionLoop({
   saveSession = () => null,
   autosave = null,
   onTurnLanded = null,
+  // A turn that failed, reported before the failure propagates. The loop still throws —
+  // a failed turn is not a turn — but a front end that has to *report* the failure later
+  // (the nudelblase endpoint says `state: error` on the next poll, `noodles.md` §2) needs
+  // to have been told. Additive and optional: with no hook the throw is exactly what it was.
+  onTurnError = null,
 } = {}) {
   // Every save the loop makes holds the whole window, so it *supersedes* whatever the
   // mid-turn autosave had queued: settling here drops that write instead of repeating
@@ -486,6 +491,7 @@ export async function runSessionLoop({
         settled = true;
         continue;
       }
+      if (typeof onTurnError === 'function') onTurnError(error);
       throw error;
     } finally {
       tui?.stopSpinner();

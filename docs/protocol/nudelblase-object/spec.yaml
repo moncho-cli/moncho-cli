@@ -1,0 +1,50 @@
+id: protocol/nudelblase-object
+domain: protocol
+title: The nudelblase object — shape, merge and conformance
+status: active
+summary: >
+  A nudelblase is a JSON Canvas group node extended with conversation, assets, state and
+  config, and the object is borrowed from JSON Canvas while the exchange is ours. The
+  shape is fixed in one place and is lenient on everything except identity: a missing
+  assets array reads as empty, a role outside the three-word vocabulary is mapped, an
+  asset's presentation members are gathered into a view sub-object, and a document with no
+  id is refused because every merge rule keys on it. config is split into protocol keys
+  every implementation must honour and view keys only their writer must, and the split is
+  enforced by the validator rather than the normaliser. state is the agent's own report,
+  with an absent phase reading as unknown rather than idle. A reply is a patch and merging
+  it is idempotent — messages append by id, assets and requests key by id, state replaces,
+  config merges protocol keys only, and reserved members are ignored so the holder stays
+  sovereign. version is the protocol's own and compatibility is decided on the major
+  alone, with an unversioned document accepted and an unreadable one refused. Validation
+  is the agent's job, and every issue carries a path and a severity.
+code:
+  - path: utils/nudelblase/model.js
+    symbols: [PROTOCOL_VERSION, PROTOCOL_CONFIG_KEYS, VIEW_CONFIG_KEYS, REPLY_RESERVED_KEYS, NODE_TYPE, MESSAGE_ROLES, PHASES, normalizeNudelblase, normalizeMessage, normalizeAsset, normalizeRequest, normalizeState, normalizeConfig, createNudelblase, nudelblaseId]
+  - path: utils/nudelblase/protocol.js
+    symbols: [PROTOCOL_VERSION_STRING, SESSION_HEADER, MEDIA_TYPE, STATUS, CHANNELS, parseVersion, versionMajor, isCompatible, isBatch, corsHeaders]
+  - path: utils/nudelblase/exchange.js
+    symbols: [REPLY_RESERVED_CONFIG_KEYS, mergeReply, replyIsEmpty, buildReply]
+  - path: utils/nudelblase/validate.js
+    symbols: [isFetchableUri, isLocalhostUri, validateOneMessage, validateAssets, validateRequests, validateNudelblase, validateReply, assertValid, describeResult]
+tests:
+  - path: tests/nudelblase-protocol.test.js
+    cases:
+      - "a nudelblase is a JSON Canvas group node carrying the four protocol members"
+      - "normalizeNudelblase refuses a document with no id, because every merge keys on identity"
+      - "a missing assets array reads as an empty one, so a lenient reader never fails"
+      - "a message role outside the three-word vocabulary is mapped, never passed through"
+      - "an asset keeps its protocol members and gathers its presentation members into view"
+      - "compatibility is decided on the major alone, and an unversioned document is accepted"
+      - "parseVersion reads the three numbers and refuses anything else"
+      - "a reply is a patch, and merging it appends only what the holder lacks"
+      - "merging is idempotent: the same reply twice changes nothing the second time"
+      - "an asset is keyed by id, so a changed asset replaces the one it names"
+      - "a reply cannot move or renumber the node: the holder stays sovereign"
+      - "a reply cannot set the branch relation, which is fixed at creation"
+      - "a reply carrying nothing is empty, so the honest answer is 204"
+      - "validateNudelblase accepts a whole object and refuses a wrong node type"
+      - "validateNudelblase refuses a major mismatch rather than guessing"
+      - "validateReply refuses a reserved key and warns about a non-protocol config key"
+      - "a blob: uri is a warning, not a refusal, and a localhost uri is flagged"
+      - "a duplicate id is reported as a warning, because merging keys on it"
+      - "the protocol config keys are the four a peer must honour, and branchOf is one"

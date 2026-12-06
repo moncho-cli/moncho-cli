@@ -567,6 +567,60 @@ export const PLAN_FILE = process.env.PLAN_FILE || "implementation_plan.md";
 export const LIVE_DIR = process.env.MONCHO_LIVE_DIR || ".moncho/live";
 
 // ---------------------------------------------------------------------------
+// The nudelblase endpoint (docs/protocol/nudelblase-endpoint)
+// ---------------------------------------------------------------------------
+/**
+ * The port the nudelblase endpoint listens on, or `null` for "do not listen".
+ *
+ * **Opt-in, and off by default.** The endpoint accepts a POST that becomes a prompt to
+ * an agent that runs commands and writes files, so a session that never asked for one
+ * must never open a socket — the same reasoning that keeps `MONCHO_PUBLISH` unset by
+ * default. `0` is a real request for an ephemeral port, which is what a test wants.
+ *
+ * Read here and passed to `app/nudelblase-endpoint.js#listen`; the runner maps the
+ * container port to the host (`docs/runtime/published-ports`), so publishing is the
+ * deployment story and this is only the listening one.
+ */
+export const NUDELBLASE_PORT = normalizeNudelblasePort(process.env.MONCHO_NUDELBLASE_PORT);
+
+/**
+ * A bearer token the endpoint requires, or `null` for "no authentication".
+ *
+ * An `agentUri` that accepts a POST is a prompt-injection endpoint (`noodles.md` §8), so
+ * a deployment that exposes the port beyond loopback should set this. `null` is the
+ * honest default for a loopback-only session, where the caller is already the user.
+ */
+export const NUDELBLASE_TOKEN = normalizeNudelblaseToken(process.env.MONCHO_NUDELBLASE_TOKEN);
+
+/**
+ * Parse `MONCHO_NUDELBLASE_PORT`: a whole port number, `0` for ephemeral, or `null`.
+ *
+ * A value that is not a port is **refused as `null`** rather than coerced: a typo would
+ * otherwise open a socket on a port nobody chose, which is worse than not listening.
+ *
+ * @param {string|undefined} value the raw environment value
+ * @returns {number|null}
+ */
+export function normalizeNudelblasePort(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  if (!/^[0-9]+$/.test(raw)) return null;
+  const port = Number(raw);
+  return port >= 0 && port <= 65535 ? port : null;
+}
+
+/**
+ * Parse `MONCHO_NUDELBLASE_TOKEN`: a non-empty token, or `null`.
+ *
+ * @param {string|undefined} value the raw environment value
+ * @returns {string|null}
+ */
+export function normalizeNudelblaseToken(value) {
+  const raw = String(value ?? "").trim();
+  return raw ? raw : null;
+}
+
+// ---------------------------------------------------------------------------
 // Tool batches (docs/agent/tool-multicall)
 // ---------------------------------------------------------------------------
 /**
