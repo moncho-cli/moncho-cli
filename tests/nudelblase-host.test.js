@@ -198,6 +198,41 @@ test('the host exposes the handler and never listens unless a port was asked for
   assert.equal(host.server, null);
 });
 
+test('the host binds loopback unless an interface is asked for, and the one it is given when it is', async () => {
+  // Loopback is the default, so an endpoint nobody meant to expose stays off the network —
+  // and a published port alone therefore reaches nothing (`docs/runtime/published-ports`).
+  const loopback = createNudelblaseHost({
+    sessions: fakeSessions('sess-1'),
+    tui: fakeTui(),
+    port: 0,
+    loadSession: () => stored([]),
+  });
+  const first = loopback.listen();
+  await new Promise((resolve) => first.once('listening', resolve));
+  try {
+    assert.equal(first.address().address, '127.0.0.1');
+  } finally {
+    await new Promise((resolve) => first.close(resolve));
+  }
+
+  // The interface the host is given is the one the endpoint binds, which is what a published
+  // port needs on the container side.
+  const exposed = createNudelblaseHost({
+    sessions: fakeSessions('sess-1'),
+    tui: fakeTui(),
+    port: 0,
+    host: '0.0.0.0',
+    loadSession: () => stored([]),
+  });
+  const second = exposed.listen();
+  await new Promise((resolve) => second.once('listening', resolve));
+  try {
+    assert.equal(second.address().address, '0.0.0.0');
+  } finally {
+    await new Promise((resolve) => second.close(resolve));
+  }
+});
+
 test('reset() forgets what was injected, so a resumed conversation is not deduped against it', () => {
   const tui = fakeTui();
   const host = createNudelblaseHost({

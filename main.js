@@ -37,7 +37,7 @@ import { createCollapseNotifier } from './app/collapse-notice.js';
 import {
   CONTEXT_MAX_LENGTH_OVERRIDE, BASE_URL, API_KEY, MODEL, describeModel,
   APPROACH_MAX_REFUSALS, EMPTY_REPLY_MAX,
-  NUDELBLASE_PORT, NUDELBLASE_TOKEN,
+  NUDELBLASE_PORT, NUDELBLASE_TOKEN, NUDELBLASE_HOST,
 } from './config/constants.js';
 import { createNudelblaseHost } from './app/nudelblase-host.js';
 import { ensureTrackingFiles } from './utils/tracking-store.js';
@@ -297,6 +297,7 @@ async function main() {
     abortManager,
     token: NUDELBLASE_TOKEN,
     port: NUDELBLASE_PORT,
+    host: NUDELBLASE_HOST,
     log,
   });
   nudelblase.listen();

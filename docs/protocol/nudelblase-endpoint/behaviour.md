@@ -102,7 +102,10 @@ runs server-side escapes this.
 `listen()` returns `null` unless a port is asked for, so a session that never wanted an
 endpoint never opens a socket. A port of `0` is a real request for an ephemeral port,
 which is what a test wants. Deployment is the runner's business: `MONCHO_PUBLISH` maps a
-container port to the host (`docs/runtime/published-ports`).
+container port to the host (`docs/runtime/published-ports`). The bind interface is
+`MONCHO_NUDELBLASE_HOST` (`config/constants.js#NUDELBLASE_HOST`), loopback by default, and
+that default is why a published port alone reaches nothing: a server bound to `127.0.0.1`
+inside the container is unreachable from the mapped host port.
 
 ## See also
 

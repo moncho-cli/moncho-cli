@@ -40,6 +40,21 @@ function withPublish(snippet, { value } = {}) {
   return { result, stdout: result.stdout.trim(), stderr: result.stderr };
 }
 
+/**
+ * The environment a child gets: this process's, minus `MONCHO_PUBLISH`.
+ *
+ * The value under test is always the one the snippet *sets*, so an inherited one is noise
+ * that turns an "unset" case green or red for a reason the suite never meant to test. It is
+ * not hypothetical: `./start.sh` forwards every name the checkout's `.env` defines, so a
+ * maintainer who publishes a port has `MONCHO_PUBLISH` exported inside the container, where
+ * `npm test` runs — and the three "unset" cases below then see their own machine's config.
+ */
+function envWithoutPublish() {
+  const env = { ...process.env };
+  delete env.MONCHO_PUBLISH;
+  return env;
+}
+
 /** Build the full `docker run` argv through the real `build_run_args()`. */
 function runArgs(value, { snippet = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moncho-publish-'));
@@ -67,7 +82,7 @@ function runArgs(value, { snippet = '' } = {}) {
     'printf "%s\\n" "${RUN_ARGS[@]}"',
     snippet,
   ].join('\n');
-  const result = spawnSync('bash', ['-c', script], { encoding: 'utf-8', cwd: dir });
+  const result = spawnSync('bash', ['-c', script], { encoding: 'utf-8', cwd: dir, env: envWithoutPublish() });
   return { args: result.stdout.split('\n').filter(Boolean), status: result.status, stderr: result.stderr };
 }
 
@@ -174,7 +189,10 @@ function startShArgv(value) {
   const result = spawnSync('bash', [path.join(scratch, 'start.sh'), 'run'], {
     cwd: scratch,
     encoding: 'utf-8',
-    env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+    // The scratch `.env` is the only source of the value here, so an inherited one must not
+    // reach the script: `load_env_file` sources the file, but an already-exported variable
+    // would be visible to `build_publish_flags` regardless (see `envWithoutPublish`).
+    env: { ...envWithoutPublish(), PATH: `${binDir}:${process.env.PATH}` },
   });
   return result;
 }

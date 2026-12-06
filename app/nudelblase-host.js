@@ -1,5 +1,6 @@
 import { loadStoredSession } from './session-recorder.js';
 import { createNudelblaseEndpoint } from './nudelblase-endpoint.js';
+import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
 
 /**
  * The nudelblase host: binds the endpoint to the **live** session (`noodles.md` §11).
@@ -30,6 +31,8 @@ import { createNudelblaseEndpoint } from './nudelblase-endpoint.js';
  * @param {object|null} [options.abortManager] the turn state (`app/abort-manager.js`)
  * @param {string|null} [options.token] the bearer token required, or `null` for none
  * @param {number|null} [options.port] the port to listen on, or `null` to stay closed
+ * @param {string} [options.host] the interface to bind (`config/constants.js#NUDELBLASE_HOST`),
+ *   defaulting to loopback so a published port has to be asked for (`docs/runtime/published-ports`)
  * @param {Function} [options.loadSession] the reader, injected so the host is provable
  *   without a session on disk (the real one is `app/session-recorder.js#loadStoredSession`)
  * @param {Function} [options.log]
@@ -40,6 +43,7 @@ export function createNudelblaseHost({
   abortManager = null,
   token = null,
   port = null,
+  host = DEFAULT_NUDELBLASE_HOST,
   loadSession = (id) => loadStoredSession(id),
   log = () => {},
 } = {}) {
@@ -138,7 +142,7 @@ export function createNudelblaseHost({
      * socket (`config/constants.js#NUDELBLASE_PORT`).
      */
     listen: () => {
-      server = endpoint.listen({ port });
+      server = endpoint.listen({ port, host });
       return server;
     },
     /**

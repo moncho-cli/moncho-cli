@@ -570,6 +570,14 @@ export const LIVE_DIR = process.env.MONCHO_LIVE_DIR || ".moncho/live";
 // The nudelblase endpoint (docs/protocol/nudelblase-endpoint)
 // ---------------------------------------------------------------------------
 /**
+ * The interface the nudelblase endpoint binds unless another is asked for.
+ *
+ * Loopback, so an endpoint that was only ever meant for this machine cannot be reached
+ * from off it (`docs/runtime/published-ports`).
+ */
+export const DEFAULT_NUDELBLASE_HOST = "127.0.0.1";
+
+/**
  * The port the nudelblase endpoint listens on, or `null` for "do not listen".
  *
  * **Opt-in, and off by default.** The endpoint accepts a POST that becomes a prompt to
@@ -582,6 +590,21 @@ export const LIVE_DIR = process.env.MONCHO_LIVE_DIR || ".moncho/live";
  * deployment story and this is only the listening one.
  */
 export const NUDELBLASE_PORT = normalizeNudelblasePort(process.env.MONCHO_NUDELBLASE_PORT);
+
+/**
+ * The interface the endpoint binds, defaulting to loopback.
+ *
+ * **Loopback is the default on purpose.** A published port maps a host port to a container
+ * one, but it does not make the server listen: a process bound to `127.0.0.1` inside the
+ * container is unreachable from the mapped host port, so reaching the endpoint from outside
+ * needs `0.0.0.0` here (`docs/runtime/published-ports`). That is exactly why it is opt-in —
+ * the endpoint accepts a POST that becomes a prompt to an agent that runs commands and
+ * writes files, and a default of every interface would put it on the network by accident.
+ *
+ * A value that is not a usable host is **refused as the default** rather than passed on: a
+ * typo would otherwise either open nothing or, worse, be taken as a name nobody meant.
+ */
+export const NUDELBLASE_HOST = normalizeNudelblaseHost(process.env.MONCHO_NUDELBLASE_HOST);
 
 /**
  * A bearer token the endpoint requires, or `null` for "no authentication".
@@ -607,6 +630,22 @@ export function normalizeNudelblasePort(value) {
   if (!/^[0-9]+$/.test(raw)) return null;
   const port = Number(raw);
   return port >= 0 && port <= 65535 ? port : null;
+}
+
+/**
+ * The interface the nudelblase endpoint binds: a non-empty host, or loopback.
+ *
+ * There is no "off" value to share with the port: not listening is the port's `null`, and a
+ * host is only ever consulted once a port has been asked for. A blank or unusable value
+ * falls back to `127.0.0.1` — the safe direction, because the failure that matters is
+ * binding *more* than was asked for, never less.
+ *
+ * @param {string|undefined} value the raw environment value
+ * @returns {string}
+ */
+export function normalizeNudelblaseHost(value) {
+  const raw = String(value ?? "").trim();
+  return raw || DEFAULT_NUDELBLASE_HOST;
 }
 
 /**

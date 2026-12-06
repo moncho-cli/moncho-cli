@@ -57,6 +57,17 @@ opens a socket. The server it returns is exposed as `server`, and startup closes
 loop ends: a listener outliving the conversation would answer polls about a session nobody
 holds any more.
 
+## The bind interface, and why it defaults to loopback
+
+The host binds the interface it is given (`config/constants.js#NUDELBLASE_HOST`), which
+defaults to loopback. That default is what keeps an endpoint nobody meant to expose off the
+network, and it is also the reason a published port alone reaches nothing: `MONCHO_PUBLISH`
+maps a host port to a container one, but a server bound to `127.0.0.1` *inside* the container
+is still unreachable from the mapped host port (`docs/runtime/published-ports`). Reaching it
+from outside therefore takes all three settings — a port to listen, `0.0.0.0` to bind beyond
+loopback, and a published port to join the two. Once it is reachable, the token below stops
+being optional.
+
 The bearer token (`config/constants.js#NUDELBLASE_TOKEN`) is checked in the `authorize` seam,
 and `401` is told apart from `403` — "who are you" and "not you" are different answers
 (`noodles.md` §8).

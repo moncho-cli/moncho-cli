@@ -19,7 +19,7 @@ code:
   - path: app/session-loop.js
     symbols: [runSessionLoop, askForPrompt, isExitInput]
   - path: config/constants.js
-    symbols: [NUDELBLASE_PORT, NUDELBLASE_TOKEN, normalizeNudelblasePort, normalizeNudelblaseToken]
+    symbols: [NUDELBLASE_PORT, NUDELBLASE_HOST, DEFAULT_NUDELBLASE_HOST, NUDELBLASE_TOKEN, normalizeNudelblasePort, normalizeNudelblaseHost, normalizeNudelblaseToken]
 tests:
   - path: tests/nudelblase-host.test.js
     cases:
@@ -31,4 +31,5 @@ tests:
       - "a session this process does not hold is never reported as working here"
       - "the endpoint requires the token when one is set, and tells 401 from 403"
       - "the host exposes the handler and never listens unless a port was asked for"
+      - "the host binds loopback unless an interface is asked for, and the one it is given when it is"
       - "reset() forgets what was injected, so a resumed conversation is not deduped against it"

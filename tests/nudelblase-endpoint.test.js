@@ -211,6 +211,44 @@ test('the endpoint answers a real POST over a socket, and 204 carries no body', 
   }
 });
 
+test('every reply a browser reads carries the CORS header, errors included', async () => {
+  // The preflight below proves a browser may *send* the POST. This proves it can *read* the
+  // answer: without `Access-Control-Allow-Origin` on the reply itself the request succeeds
+  // and the browser discards the body, and on an error path a missing header turns a
+  // readable 401 into an opaque network failure (`noodles.md` §3, §4.4).
+  const store = stubStore([chunk('user', 'chart the revenue')]);
+  const endpoint = createNudelblaseEndpoint({
+    loadSession: store.loadSession,
+    authorize: (request) => (request.headers.authorization === 'Bearer good'
+      ? { ok: true }
+      : { ok: false, code: 'UNAUTHORIZED' }),
+    log: () => {},
+  });
+  const server = endpoint.listen({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+
+  const post = (headers = {}) => fetch(`http://127.0.0.1:${port}/nudelblase`, {
+    method: 'POST',
+    headers: { origin: 'https://board.example', 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(object([])),
+  });
+
+  try {
+    // A 200 the browser must be able to read.
+    const ok = await post({ authorization: 'Bearer good' });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('access-control-allow-origin'), '*');
+
+    // And the error path: the status a browser can act on, not an opaque failure.
+    const refused = await post();
+    assert.equal(refused.status, 401);
+    assert.equal(refused.headers.get('access-control-allow-origin'), '*');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('the preflight is answered, so a browser holder can POST cross-origin', async () => {
   const store = stubStore([]);
   const endpoint = createNudelblaseEndpoint({ loadSession: store.loadSession, log: () => {} });
@@ -282,4 +320,29 @@ test('the endpoint does not listen at all unless a port is asked for', () => {
   const endpoint = createNudelblaseEndpoint({ loadSession: store.loadSession, log: () => {} });
   assert.equal(endpoint.listen({ port: null }), null);
   assert.equal(endpoint.listen(), null);
+});
+
+test('the endpoint binds loopback unless an interface is asked for', async () => {
+  const store = stubStore([]);
+  const endpoint = createNudelblaseEndpoint({ loadSession: store.loadSession, log: () => {} });
+
+  // The default is the safe one: a published port maps a host port to a container one, but
+  // only a server bound beyond loopback is reachable through it (`docs/runtime/published-ports`).
+  const loopback = endpoint.listen({ port: 0 });
+  await new Promise((resolve) => loopback.once('listening', resolve));
+  try {
+    assert.equal(loopback.address().address, '127.0.0.1');
+  } finally {
+    await new Promise((resolve) => loopback.close(resolve));
+  }
+
+  // And the interface it is given is the one it binds, which is what makes a published port
+  // reach the endpoint at all.
+  const everywhere = endpoint.listen({ port: 0, host: '0.0.0.0' });
+  await new Promise((resolve) => everywhere.once('listening', resolve));
+  try {
+    assert.equal(everywhere.address().address, '0.0.0.0');
+  } finally {
+    await new Promise((resolve) => everywhere.close(resolve));
+  }
 });
