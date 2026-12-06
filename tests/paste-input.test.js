@@ -305,6 +305,37 @@ test('a paste arrives mid-turn as a token too, and the queued text is the bytes'
   });
 });
 
+test('a paste whose first line starts with a slash is a prompt, never a command', async () => {
+  // The reported defect: a pasted block is collapsed to a token and expanded back to its
+  // bytes at submit, so a block whose first byte is `/` reached the host as raw text and
+  // `parseCommand()` read it as a command — a path, a diff, a snippet of another
+  // conversation. A command is one line and a paste always carries a break, so the block is
+  // a message for the model on both submission paths.
+  await withArmedTui(async (tui, armed) => {
+    const block = '/tmp/notes\nsecond line\nthird line';
+    tui.inputBox.screen.program.input.write(block);
+    await flush();
+    assert.equal(tui.inputBox.getValue(), '[pasted 3 lines #0]', 'the box shows a token');
+
+    tui.inputBox.emit('submit', tui.inputBox.getValue());
+    assert.equal(await armed, block, 'the armed question receives the pasted bytes, not a command');
+    armed.then(() => {}, () => {});
+  });
+
+  // Mid-turn the same block must reach the queue rather than be answered as a command.
+  await withTui(async (tui) => {
+    tui.startSpinner();
+    await flush();
+    tui.inputBox.screen.program.input.write('/help\nand then some more');
+    await flush();
+    tui.inputBox.emit('submit', tui.inputBox.getValue());
+    await flush();
+    assert.equal(tui.queuedCount, 1, 'the block was queued, not consumed as a command');
+    assert.equal(tui.queued[0].text, '/help\nand then some more');
+    tui.stopSpinner();
+  });
+});
+
 test('the intake is silent when the box is not armed, and never eats ordinary keys', async () => {
   const input = fakeTty();
   const output = fakeTty();

@@ -17,6 +17,7 @@ import {
   sessionPlanContent,
   sessionStamps,
   sessionTaskContent,
+  sessionTitle,
   sessionUsage,
   formatSession,
 } from './session-format.js';
@@ -74,7 +75,7 @@ export const CONVERSATION_LOG_FILE = 'conversation.json';
 export const CHUNKPACTION_FILE = 'chunkpaction.json';
 
 export { SESSION_FORMAT_VERSION, SessionStoreError, sessionId, sessionAffinityKey, formatSession, parseSession };
-export { countRoles, serializeSession, sessionChunks, sessionStamps, sessionModeState, sessionSkin, sessionPlanContent, sessionTaskContent, sessionUsage };
+export { countRoles, serializeSession, sessionChunks, sessionStamps, sessionModeState, sessionSkin, sessionPlanContent, sessionTaskContent, sessionTitle, sessionUsage };
 export { sessionItems };
 
 /** A session id, or `INVALID_ID`: the single rule both path helpers below obey. */
@@ -200,8 +201,12 @@ export function listSessions({ dir = SESSION_DIR } = {}) {
         // The version that wrote it (`docs/runtime/session-version`), carried in the
         // listing so the picker can mark a session this build may not open *without*
         // loading its chunks: a locked row is still shown, it is just not enterable.
-        monchoVersion: parsed.monchoVersion ?? null,
-        counts: parsed.counts || { chunks: parsed.chunks.length, roles: countRoles(parsed.chunks) },
+          monchoVersion: parsed.monchoVersion ?? null,
+          // The shorthand title, carried in the listing so the picker can show it without
+          // loading the chunks (`docs/interface/session-title`). `null` for a record that
+          // predates the field, and the row falls back to the id.
+          title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null,
+          counts: parsed.counts || { chunks: parsed.chunks.length, roles: countRoles(parsed.chunks) },
         stats: parsed.stats || {},
         bytes: fs.statSync(found.file).size,
       };
@@ -384,5 +389,10 @@ export function describeSession(summary, version = undefined, options = {}) {
     : verdict.verdict === 'refuse'
       ? ` · locked (${summary.monchoVersion})`
       : ` · upgrade (${summary.monchoVersion})`;
-  return `${summary.id} — ${turns} turn(s), ${chunks} chunk(s)${model} · ${when}${mark}`;
+  // The shorthand title leads the row when there is one (`docs/interface/session-title`),
+  // because a person picks a conversation by what it was about, not by its timestamp. The
+  // id stays on the row — it is what `/sessions <id>` takes — and a record with no title
+  // reads exactly as it always did.
+  const title = typeof summary.title === 'string' && summary.title.trim() ? `${summary.title.trim()} — ` : '';
+  return `${title}${summary.id} — ${turns} turn(s), ${chunks} chunk(s)${model} · ${when}${mark}`;
 }

@@ -247,6 +247,23 @@ export function createTuiSurface({
       return view;
     },
     screen,
+    /**
+     * Set the terminal window title (`docs/interface/session-title`).
+     *
+     * blessed's `Screen#title` setter forwards to `Program#setTitle`, which writes OSC 0
+     * (`\x1b]0;<title>\x07`) — the one escape a TUI has for the window title. The line is
+     * composed by the host (`utils/session-title.js#formatTerminalTitle`) and handed over
+     * as a string, so this is a write and nothing else. A blank line is ignored rather than
+     * painted, so a session with no title yet leaves the window as it was.
+     *
+     * @returns {string|null} the title now on the window, or null when nothing was set
+     */
+    setTitle(text) {
+      const line = String(text ?? '').trim();
+      if (!line || !screen || isClosed()) return null;
+      screen.title = line;
+      return line;
+    },
     transcript,
     statusBar,
     // The working-time row (app/work-row.js): the right-aligned counter directly

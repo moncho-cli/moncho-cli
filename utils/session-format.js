@@ -83,6 +83,7 @@ export function serializeSession({
   usage = {},
   taskContent = null,
   planContent = null,
+  title = null,
   monchoVersion = undefined,
   upgradedFrom = undefined,
   upgradedAt = undefined,
@@ -141,6 +142,13 @@ export function serializeSession({
 
   if (taskContent !== null) record.taskContent = taskContent;
   if (planContent !== null) record.planContent = planContent;
+
+  // The conversation's shorthand title (`docs/interface/session-title`), derived from the
+  // first user message. Written only when there is one, so a record with no title is
+  // byte-for-byte what it always was and a file written before the field existed still
+  // parses — the selector then falls back to the id, as it always did. Presentation and
+  // identity only: it is never a chunk and never reaches the provider.
+  if (typeof title === 'string' && title.trim()) record.title = title.trim();
 
   // The version that wrote this record (`docs/runtime/session-version`). Stamped on every
   // save, so the pin is always the build that produced the bytes on disk — never one that
@@ -286,6 +294,19 @@ export function sessionModeState(session) {
 export function sessionSkin(session) {
   const parsed = parseSession(formatSession(session));
   return typeof parsed.skin === 'string' && parsed.skin.trim() ? parsed.skin.trim() : null;
+}
+
+/**
+ * The conversation's shorthand title, or `null` when the record carries none
+ * (`docs/interface/session-title`).
+ *
+ * `null` is the honest answer for a file written before the field existed and for a
+ * session whose title call has not landed yet: the selector then falls back to the id,
+ * exactly as it always did, rather than showing an empty label.
+ */
+export function sessionTitle(session) {
+  const parsed = parseSession(formatSession(session));
+  return typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null;
 }
 
 /**

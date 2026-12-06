@@ -13,6 +13,15 @@ test('busyVerdict() leaves a prompt alone, so the queue still holds it', () => {
   assert.equal(busyVerdict('/ not a command', { registry }), null);
 });
 
+test('busyVerdict() hands a pasted block back to the queue, never answering it as a command', () => {
+  // A paste is expanded back to its bytes at submit (app/prompt-input.js#submit), so a block
+  // whose first byte is a slash reaches this verdict as raw text. It carries a line break —
+  // every paste does — and a command is one line, so it is a prompt and the queue keeps it.
+  assert.equal(busyVerdict('/help\nand more', { registry }), null, 'a pasted /help is a prompt');
+  assert.equal(busyVerdict('/new\nrm -rf /', { registry }), null, 'a pasted /new is refused nothing');
+  assert.equal(busyVerdict('/tmp/a\nb', { registry }), null, 'a pasted path is a prompt');
+});
+
 test('busyVerdict() runs a read-only command at once instead of queueing it', () => {
   for (const input of ['/task', '/task plan', '/help', '/usage']) {
     const verdict = busyVerdict(input, { registry });

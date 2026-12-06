@@ -77,6 +77,16 @@ Collapsing happens at **intake** now, not at submit: the box never held the raw 
 first place. One notice (`[pasted N lines …]`, painted in the `notice` colour,
 `docs/interface/conversation-colors`) announces each collapsed paste.
 
+Because the expanded bytes are what the host sees, a pasted block must never be read as a
+slash command — a block whose first byte is `/` (a path, a diff, a snippet of another
+conversation) is a **prompt**, however it starts. The rule that guarantees it is
+`parseCommand()`'s: **a command is one line, and a line break means the input is a prompt**
+(`app/commands.js`). It is deterministic rather than a heuristic, because the box is
+single-line and a break in a submission can only have come from a paste — every paste
+carries one by construction (`app/paste-tags.js#isPasteChunk`). The rule closes all three
+sinks at once: the idle submission, the mid-turn one (`app/busy-command.js`) and the queued
+one, since all three reach the same parser. See `docs/interface/commands`.
+
 ## See also
 
 - Implementation: `app/paste-tags.js` (the pure rules and the round trip),

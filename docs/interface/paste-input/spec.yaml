@@ -54,4 +54,5 @@ tests:
       - "a multi-line paste lands as a token and the box keeps reading, on a real TUI"
       - "a CRLF or CR-only paste never submits halfway through, on a real TUI"
       - "a paste arrives mid-turn as a token too, and the queued text is the bytes"
+      - "a paste whose first line starts with a slash is a prompt, never a command"
       - "the intake is silent when the box is not armed, and never eats ordinary keys"

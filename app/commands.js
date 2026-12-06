@@ -1,4 +1,4 @@
-import { listSessions, loadSession, describeSession, migrateStoredSession, sessionChunks, sessionStamps, sessionItems, sessionUsage, sessionModeState, sessionSkin, sessionTaskContent, sessionPlanContent } from '../utils/session-store.js';
+import { listSessions, loadSession, describeSession, migrateStoredSession, sessionChunks, sessionStamps, sessionItems, sessionUsage, sessionModeState, sessionSkin, sessionTaskContent, sessionPlanContent, sessionTitle } from '../utils/session-store.js';
 import { readConversationLog, readConversationLogMeta } from '../utils/conversation-log-store.js';
 import { runningVersion, sessionVerdict, sessionVersionRefusal } from '../utils/session-version.js';
 import { isLive } from '../utils/session-live.js';
@@ -64,9 +64,24 @@ export function createCommandRegistry() {
 /**
  * Parse `/name rest of the line`. Returns null for anything that is not a command
  * invocation (so the host keeps it as a prompt).
+ *
+ * **A command is one line, and a line break means the input is a prompt.** This is the
+ * deterministic half of "slash commands should never be interpreted from a paste block":
+ * a pasted block is collapsed to a token in the box and expanded back to its bytes at
+ * submission (`app/prompt-input.js#submit`), so by the time this function sees the text the
+ * paste is raw again — and a block whose first byte is `/` (a path, a diff, a snippet of
+ * another conversation) would otherwise be read as a command, however many lines it holds.
+ *
+ * The rule is not a heuristic. The input box is single-line and neo-blessed's textarea
+ * strips every `\n` from its own value while reading a `\r` as Enter, and the line CLI's
+ * readline hands over one line per question — so a line break in a submission can only
+ * have come from a paste, which by construction always carries one
+ * (`app/paste-tags.js#isPasteChunk`: a break *and* something besides it).
  */
 export function parseCommand(input) {
   const text = String(input ?? '');
+  // A multi-line submission is a paste, never a command (see above).
+  if (/[\r\n]/.test(text)) return null;
   const match = text.match(/^\s*\/([A-Za-z][\w-]*)(?:\s+([\s\S]*))?$/);
   if (!match) return null;
   return { name: match[1].toLowerCase(), arg: (match[2] || '').trim() };
@@ -253,7 +268,7 @@ export function sessionsCommand() {
         // A resumed `work:on` session opens locked; a file written before the mode
         // existed carries `null` and leaves the session in the state it opened with
         // (docs/interface/modes).
-        resumed: { id: session.id, createdAt: session.createdAt, model: session.model, chunks, stamps },
+          resumed: { id: session.id, createdAt: session.createdAt, model: session.model, chunks, stamps, title: sessionTitle(session) },
         resumedMode: sessionModeState(session),
         // The look the conversation was held in (`docs/interface/skins`): the loop
         // restores it so a resumed session opens in the colours it was written in.

@@ -108,6 +108,7 @@ specs:
   - interface/design-review
   - interface/thinking-view
   - interface/diff-view
+  - interface/session-title
   - maintainer/version-bump
   - maintainer/git-rule
   - maintainer/lint

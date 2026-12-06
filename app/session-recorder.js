@@ -50,6 +50,11 @@ export function createSessionRecorder({
   if (Number.isNaN(created.getTime())) created = startedAt;
   let savedAt = null;
   let saves = 0;
+  // The conversation's shorthand title (`docs/interface/session-title`), derived from the
+  // first user message. Host state, read on every save like the mode and the skin, so a
+  // title that lands mid-session is written by the very next save. `null` until then, and
+  // a record with no title is byte-for-byte what it always was.
+  let title_ = null;
   // The version this recorder writes into every save (`docs/runtime/session-version`).
   // `undefined` means "stamp the running build", which is the normal path; `/upgrade`
   // hands over the new pin so the saves that follow it keep the new version instead of
@@ -78,6 +83,22 @@ export function createSessionRecorder({
     get savedAt() {
       return savedAt;
     },
+    /** The shorthand title this recorder will write, or `null` before one is derived. */
+    get title() {
+      return title_;
+    },
+    /**
+     * Set the conversation's shorthand title (`docs/interface/session-title`).
+     *
+     * The title is derived once, from the first user message, and then belongs to the
+     * conversation: it is written by every later save and read back on resume. A blank or
+     * missing value clears it rather than storing an empty string, so the selector falls
+     * back to the id instead of showing a blank label.
+     */
+    setTitle(next) {
+      title_ = typeof next === 'string' && next.trim() ? next.trim() : null;
+      return title_;
+    },
     /**
      * Continue an existing session instead of starting a new one.
      *
@@ -88,7 +109,7 @@ export function createSessionRecorder({
      * @param {string} nextId the resumed session id
      * @param {object} [extra] `{ createdAt, model }` taken from the session file
      */
-    adopt(nextId, { createdAt: created_ = null, model: adoptedModel = undefined, pin = undefined } = {}) {
+    adopt(nextId, { createdAt: created_ = null, model: adoptedModel = undefined, pin = undefined, title = undefined } = {}) {
       if (nextId == null || String(nextId).trim() === '') {
         throw new Error('adopt() requires a session id.');
       }
@@ -102,6 +123,12 @@ export function createSessionRecorder({
       // (`docs/runtime/session-version`). Without this an upgrade would be undone by the
       // very next save: the folder would be new and the pin old again.
       if (pin !== undefined) version_ = pin;
+      // The title travels with the identity, like the pin: a resumed conversation already
+      // has one, and adopting its id without its title would leave the window title and
+      // the picker row naming the conversation the process just left
+      // (`docs/interface/session-title`). `undefined` means "the caller did not say", so
+      // an ordinary adopt leaves whatever title is in hand alone.
+      if (title !== undefined) title_ = typeof title === 'string' && title.trim() ? title.trim() : null;
       savedAt = null;
       return sessionId_;
     },
@@ -118,13 +145,17 @@ export function createSessionRecorder({
      *
      * @returns {string} the new session id
      */
-    rotate() {
-      const at = now();
-      created = at;
-      savedAt = null;
-      sessionId_ = sessionId(at);
-      return sessionId_;
-    },
+      rotate() {
+        const at = now();
+        created = at;
+        savedAt = null;
+        // A new conversation has no title yet: the one just left belonged to the old id,
+        // and carrying it would name the fresh session after the previous one
+        // (`docs/interface/session-title`).
+        title_ = null;
+        sessionId_ = sessionId(at);
+        return sessionId_;
+      },
     /**
      * Snapshot `chunks` into the session file.
      *
@@ -178,9 +209,13 @@ export function createSessionRecorder({
           items: Array.isArray(extra.items) ? extra.items : null,
           stats: extra.stats || {},
           usage: extra.usage || {},
-          taskContent,
-          planContent,
-        }),
+            taskContent,
+            planContent,
+            // The shorthand title, read *live* on every save like the mode and the skin
+            // (`docs/interface/session-title`): the title call lands asynchronously, so the
+            // save that follows it is what puts it on disk.
+            title: title_,
+          }),
         { dir },
       );
       savedAt = at.toISOString();

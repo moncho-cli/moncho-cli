@@ -23,6 +23,8 @@ import { runSessionLoop, handleCommand } from './app/session-loop.js';
 import { createWorkDrive } from './app/work-drive.js';
 import { createDesignReview } from './app/design-review.js';
 import { createBusyCommandRunner } from './app/busy-command.js';
+import { createTitleMaker } from './app/title-maker.js';
+import { createTitleHost } from './app/title-host.js';
 import { createSubAgentService } from './app/subagent-service.js';
 import { createSubAgentBar } from './app/subagent-bar.js';
 import { createSubAgentBlocks } from './app/subagent-block.js';
@@ -347,10 +349,13 @@ async function main() {
           version: runningVersion(),
         });
         if (result.ok && result.code === 'RESUMED') {
-          sessions.adopt(resumable.id, {
-            createdAt: result.resumed?.createdAt,
-            model: result.resumed?.model,
-          });
+            sessions.adopt(resumable.id, {
+              createdAt: result.resumed?.createdAt,
+              model: result.resumed?.model,
+              // The title travels with the identity, so `--continue` reopens the window
+              // under the name the conversation was given (docs/interface/session-title).
+              title: result.resumed?.title ?? undefined,
+            });
           registerSession(sessions, result.taskContent, result.planContent);
           ensureTrackingFiles();
           log(`[Session] Continuing ${resumable.id}.`);
@@ -400,6 +405,23 @@ async function main() {
   // typed mid-session starts driving on the very next turn and `/work off` stops it — no
   // restart and no second conversation.
   const drive = createWorkDrive({ mode: sessionMode, log });
+
+  // The session's shorthand title (`docs/interface/session-title`): derived from the first
+  // user message by one provider call, then written to the record, the terminal window and
+  // the transcript. The call rides the same provider seam every other one does and opts out
+  // of the agent system prompt, so the title is a label and not the agent answering. It is
+  // started and forgotten on the first turn, so it never holds a turn up, and it never
+  // throws — a session with no title is the ordinary case.
+  const titleHost = createTitleHost({
+    makeTitle: createTitleMaker({
+      callModel: (messages, ctx) => callOllama(messages, [], false, ctx?.signal, { systemPrompt: false }),
+      log,
+    }),
+    sessions,
+    setTerminalTitle: tui ? (line) => tui.setTitle(line) : null,
+    log,
+    cwd: process.cwd(),
+  });
 
   // The `design` review (app/design-review.js): the moment a turn stops and the session waits
   // for a person again, the checklist the design turn was writing is put on screen by the
@@ -484,8 +506,11 @@ async function main() {
     contentView: tui ? (view) => tui.contentView(view) : null,
     // The `design` checklist review, shown when thinking stops and the session is waiting
     // for the user again (app/design-review.js). Declared above, beside the drive.
-    designReview,
-    abortManager,
+      designReview,
+      // The session-title host: it names the conversation from its first message, once
+      // (docs/interface/session-title).
+      titleHost,
+      abortManager,
     // The named prompt and the turn budget (`--exec`/`--prompt`/`--turns`,
     // docs/runtime/run-flags). The loop does not need to know where a prompt came from: a
     // file, a pipe and an argument are simply other sources of the same thing

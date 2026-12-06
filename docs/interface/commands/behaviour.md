@@ -13,10 +13,19 @@ registry and the commands that ship with it; the implementation is linked below.
   result object (`{ ok, code, lines?, message?, ... }`). Commands never print
   directly; they return what happened and the host logs it, so both front ends
   behave identically.
-- `parseCommand()` recognises `/name rest-of-line` (names are `[A-Za-z][\w-]*`) and
-  returns `{ name, arg }`. Anything else — plain prose, a bare `/`, a slash in the
-  middle of a sentence — returns `null`, so ordinary prompts reach the model
-  untouched.
+ - `parseCommand()` recognises `/name rest-of-line` (names are `[A-Za-z][\w-]*`) and
+   returns `{ name, arg }`. Anything else — plain prose, a bare `/`, a slash in the
+   middle of a sentence — returns `null`, so ordinary prompts reach the model
+   untouched.
+ - **A command is one line, and a line break means the input is a prompt.** A pasted
+   block is collapsed to a token in the box and expanded back to its bytes at submission
+   (`app/prompt-input.js#submit`), so a block whose first byte is `/` — a path, a diff, a
+   snippet of another conversation — would otherwise be read as a command. The rule is
+   deterministic rather than a heuristic: the box is single-line and neo-blessed's
+   textarea strips its own `\n` while reading a `\r` as Enter, and the line CLI's readline
+   hands over one line per question, so a break in a submission can only have come from a
+   paste — which by construction always carries one
+   (`app/paste-tags.js#isPasteChunk`). See `docs/interface/paste-input`.
 - `runCommand(registry, name, ctx)` resolves aliases and returns `null` for an
   unknown name, which is what makes "Unknown command /x. Try /help." possible.
 

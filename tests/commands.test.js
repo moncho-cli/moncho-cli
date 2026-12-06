@@ -56,7 +56,6 @@ test('parseCommand() recognises /<name> <arg> and leaves prompts alone', () => {
     arg: '2026-02-14T10-30-00-000Z',
   });
   assert.deepEqual(parseCommand('  /HELP  me  '), { name: 'help', arg: 'me' });
-  assert.deepEqual(parseCommand('/sessions\nmore'), { name: 'sessions', arg: 'more' });
 
   // anything that is not a command stays a prompt
   assert.equal(parseCommand('hello'), null);
@@ -64,6 +63,20 @@ test('parseCommand() recognises /<name> <arg> and leaves prompts alone', () => {
   assert.equal(parseCommand('/'), null, 'a bare slash is not a command');
   assert.equal(parseCommand('/ spaced'), null);
   assert.equal(parseCommand('see /sessions for details'), null);
+});
+
+test('parseCommand() never reads a pasted block as a command, whatever it starts with', () => {
+  // A command is one line. A line break in a submission can only have come from a paste
+  // (the box is single-line and strips its own `\n`), and a paste is a message for the
+  // model — so the block is left alone even when its first byte is a slash.
+  assert.equal(parseCommand('/sessions\nmore'), null, 'a two-line block is not a command');
+  assert.equal(parseCommand('/tmp/foo\nmore lines'), null, 'a path is not a command');
+  assert.equal(parseCommand('/help\n'), null, 'a trailing break is still a paste');
+  assert.equal(parseCommand('/task\r\nplan'), null, 'a CRLF paste is not a command');
+  assert.equal(parseCommand('/compact\rforce'), null, 'a lone CR is a paste too');
+
+  // The one-line command is untouched: the rule costs nothing it was not meant to.
+  assert.deepEqual(parseCommand('/compact force'), { name: 'compact', arg: 'force' });
 });
 
 test('the command registry is iterable code, not a hard-coded switch', async () => {

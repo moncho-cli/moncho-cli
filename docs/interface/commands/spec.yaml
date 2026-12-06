@@ -45,6 +45,7 @@ tests:
   - path: tests/commands.test.js
     cases:
       - "parseCommand() recognises /<name> <arg> and leaves prompts alone"
+      - "parseCommand() never reads a pasted block as a command, whatever it starts with"
       - "the command registry is iterable code, not a hard-coded switch"
       - "the default registry ships /work, /new, /sessions, /upgrade, /usage, /compact, /skins, /task, /ref and /help, and /help lists them"
       - "/sessions with no stored session says so and changes nothing"

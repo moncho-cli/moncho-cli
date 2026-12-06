@@ -15,7 +15,10 @@ summary: >
   (app/busy-command.js) decides synchronously and works asynchronously, so a keystroke
   cannot wait for a modal or a provider call, and a command that throws is reported
   rather than thrown into the keystroke. A front end with no input box (the line CLI)
-  installs no mid-turn handler and is unchanged.
+  installs no mid-turn handler and is unchanged. A pasted block is expanded back to its
+  bytes at submit (app/prompt-input.js#submit), so a block whose first byte is a slash
+  reaches this verdict as raw text — and it carries a line break, which a command may
+  not (app/commands.js#parseCommand), so it is handed back to the queue as a prompt.
 code:
   - path: app/busy-command.js
     symbols: [busyVerdict, createBusyCommandRunner, isParallelCommand]
@@ -35,6 +38,7 @@ tests:
   - path: tests/busy-command.test.js
     cases:
       - "busyVerdict() leaves a prompt alone, so the queue still holds it"
+      - "busyVerdict() hands a pasted block back to the queue, never answering it as a command"
       - "busyVerdict() runs a read-only command at once instead of queueing it"
       - "busyVerdict() refuses a command that mutates the conversation"
       - "busyVerdict() refuses an unknown command without waiting for the turn"

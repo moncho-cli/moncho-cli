@@ -240,12 +240,17 @@ export async function handleCommand(input, {
     if (typeof tui?.reload === 'function') tui.reload(chunks, { stamps });
     else reloadConversation(chunks, { log, stamps });
 
-    if (result.resumed?.id && typeof sessions?.adopt === 'function') {
-      const previousId = sessions.id;
-      sessions.adopt(result.resumed.id, {
-        createdAt: result.resumed.createdAt,
-        model: result.resumed.model,
-      });
+      if (result.resumed?.id && typeof sessions?.adopt === 'function') {
+        const previousId = sessions.id;
+        sessions.adopt(result.resumed.id, {
+          createdAt: result.resumed.createdAt,
+          model: result.resumed.model,
+          // The conversation's shorthand title travels with its identity
+          // (`docs/interface/session-title`): a resumed session keeps the name it was
+          // written with, and the title host paints the window from it without spending a
+          // second call to re-derive what the record already knows.
+          title: result.resumed.title ?? undefined,
+        });
       // The claim moved to the conversation just opened (`docs/runtime/session-live`).
       moveLive(previousId, result.resumed.id);
       // Register the resumed session with the host so task/plan content is available
@@ -322,6 +327,11 @@ export async function runSessionLoop({
   skinSubchat = null,
   contentView = null,
   designReview = null,
+  // The session-title host (`app/title-host.js`, docs/interface/session-title): it derives
+  // the conversation's shorthand title from the first user message, once, and puts it in
+  // the record, the terminal window and the transcript. Absent in a front end with no
+  // provider, where it is a silent no-op.
+  titleHost = null,
   abortManager = null,
   exec = null,
   maxTurns = 0,
@@ -413,6 +423,12 @@ export async function runSessionLoop({
     let settled = false;
     abortManager?.startTask();
     try {
+      // The conversation's shorthand title (`docs/interface/session-title`): derived from
+      // the first user message, once, and started here rather than awaited — the turn runs
+      // while the title is asked for. The window is read with the prompt this turn is about
+      // to add, so a fresh session's very first message is the one that names it, and a
+      // resumed conversation's own first message is found in the window it was loaded with.
+      titleHost?.maybeTitle?.([...manager.chunks, { role: 'user', content: userInput }]);
       tui?.startSpinner();
       // No repaint after the turn: the manager announces every chunk it adds, so
       // the meter already holds the final number before the spinner stops.
