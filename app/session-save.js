@@ -25,6 +25,10 @@ import { createSessionAutosave } from './session-autosave.js';
  * @param {Function} [options.skinOf] live reader of the active skin name
  * @param {object} [options.logger] the operational logger (`error` is the only level used)
  * @param {Function} [options.log] the front end's line sink
+ * @param {string} [options.id] the session to open, rather than a fresh timestamped one
+ *   (`--session`, `docs/runtime/run-flags`): a caller that already knows which conversation
+ *   it means — a board driving one bubble — names it here, so the turn lands in that
+ *   conversation instead of a new one
  * @returns {{sessions: object, saveSession: Function, autosave: object}}
  */
 export function createSessionSave({
@@ -33,10 +37,11 @@ export function createSessionSave({
   stateOf = null,
   skinOf = null,
   dir = undefined,
+  id = null,
   logger = null,
   log = () => {},
 } = {}) {
-  const sessions = createSessionRecorder({ model, stateOf, skinOf, dir });
+  const sessions = createSessionRecorder({ model, stateOf, skinOf, dir, id });
 
   // The throttle is late-bound: it writes *through* `saveSession`, which snapshots the
   // manager, so it can only exist once both are in place.

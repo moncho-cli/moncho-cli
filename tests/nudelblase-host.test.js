@@ -68,12 +68,22 @@ test('the host injects a prompt for the session it holds, through the front end'
   assert.equal(answer.body.state.phase, 'working', 'and the reply says the turn is running');
 });
 
-test('a prompt for a session this process does not hold is refused, not queued', () => {
+test('a prompt for a bubble this process does not hold is given its own process, not queued here', () => {
+  // The bubble is not this process's session, so it must not be queued into the held
+  // conversation — but it is no longer refused either: it gets its own process, which claims
+  // the id itself (`app/bubble-runner.js`). The runner is injected so no process is started.
   const tui = fakeTui();
+  const spawned = [];
   const host = createNudelblaseHost({
     sessions: fakeSessions('sess-1'),
     tui,
     loadSession: () => stored([]),
+    bubbles: {
+      run: (id, text) => { spawned.push([id, text]); return true; },
+      isWorking: () => false,
+      lastError: () => null,
+      stop: () => {},
+    },
   });
 
   host.endpoint.answerOne(
@@ -82,6 +92,7 @@ test('a prompt for a session this process does not hold is refused, not queued',
   );
 
   assert.deepEqual(tui.submitted, [], 'nothing was submitted into the held conversation');
+  assert.deepEqual(spawned, [['other-session', 'do the thing']], 'the bubble got its own turn');
 });
 
 test('the same prompt is injected once, even before the store has recorded it', () => {

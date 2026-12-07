@@ -70,13 +70,26 @@ import { TOOL_GUARD_REFUSAL } from './tool-guard.js';
 export const READ_ONLY_TOOLS = Object.freeze(['read_file', 'hint_file', 'blob', 'grep', 'read_capture', 'read_chunkpaction', 'web_fetch', 'web_search', 'compact_context', 'investigate']);
 
 /**
+ * The tools that reach the **board** a bubble serves (`docs/protocol/nudelblase-assets`).
+ *
+ * They read and write the *board*, never the project: `read_nudelblase` answers what the
+ * holder sent, and `attach_asset` hands back what the agent produced. Neither touches the
+ * working tree, so both are safe in every mode — and both are useful in every mode, which is
+ * why they are allowed rather than gated.
+ *
+ * They are offered **only to a bubble** (`app/bubble-runner.js` sets the flag): a terminal
+ * session has no board, and a tool that could only ever answer `NO_SESSION` costs tokens to
+ * send for nothing.
+ */
+export const NUDELBLASE_TOOLS = Object.freeze(['read_nudelblase', 'attach_asset']);
+
+/**
  * The one tool that authors the tracking files. It is a writer, but a *scoped* one:
  * `tools/update_task.js` only ever touches `task.md` and `implementation_plan.md`, so
  * it belongs to `design` — the mode whose whole job is turning a discussion into a
  * backlog — without needing a path to check.
  */
 export const TRACKING_TOOLS = Object.freeze(['update_task']);
-
 /**
  * The actions of a tracking tool a `design` session may **not** take.
  *
@@ -180,6 +193,8 @@ export function refusalForMode(mode, call, name = callName(call)) {
 
   if (current === MODES.WORK) return null;
   if (READ_ONLY_TOOLS.includes(name)) return null;
+  // The board tools are allowed in every mode: they touch the board, not the project.
+  if (NUDELBLASE_TOOLS.includes(name)) return null;
 
   if (current === MODES.CHAT) {
     return refuse(
@@ -239,8 +254,8 @@ export function toolsForMode(mode, tools = []) {
   if (current === MODES.WORK) return [...list];
 
   const allowed = current === MODES.DESIGN
-    ? [...READ_ONLY_TOOLS, ...TRACKING_TOOLS, ...DESIGN_WRITER_TOOLS]
-    : [...READ_ONLY_TOOLS];
+    ? [...READ_ONLY_TOOLS, ...TRACKING_TOOLS, ...DESIGN_WRITER_TOOLS, ...NUDELBLASE_TOOLS]
+    : [...READ_ONLY_TOOLS, ...NUDELBLASE_TOOLS];
   return list.filter((tool) => allowed.includes(toolName(tool)));
 }
 

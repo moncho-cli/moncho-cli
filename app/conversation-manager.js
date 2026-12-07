@@ -10,6 +10,8 @@ import { createWorkingClock } from '../utils/working-time.js';
 import { createCompactionRunner, createSummaryCallModel } from './compaction-runner.js';
 import { sessionBlockMessage } from '../utils/session-context.js';
 import { projectRulesMessage } from '../utils/project-rules.js';
+import { nudelblaseBlockMessage } from '../utils/nudelblase-context.js';
+import { nudelblaseBriefMessage } from '../utils/nudelblase-brief.js';
 import { formatFailureNotice } from './notice-overlay.js';
 import { runTurn } from './turn-runner.js';
 import { runToolBatch, storeFinalResponse } from './manager-turn.js';
@@ -310,7 +312,7 @@ export class ConversationManager {
       // next item starts with a fresh budget — the same reason `item-completed` resets.
       if (this.driftReport.abandoned) this.resetPulse('drift-abandoned');
     }
-    return [sessionBlockMessage(), projectRulesMessage(), this.pulse.message()];
+    return [sessionBlockMessage(), projectRulesMessage(), nudelblaseBlockMessage(), nudelblaseBriefMessage(), this.pulse.message()];
   }
 
   /**

@@ -1,5 +1,7 @@
 import { loadStoredSession } from './session-recorder.js';
 import { createNudelblaseEndpoint } from './nudelblase-endpoint.js';
+import { createBubbleRunner } from './bubble-runner.js';
+import { clearOutbox, readOutbox, writeBoard } from '../utils/nudelblase-store.js';
 import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
 
 /**
@@ -10,16 +12,19 @@ import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
  * half: it supplies those seams from the running process — the stored session to read, the
  * front end to inject a prompt into, and the turn state to report.
  *
- * **One process holds one session.** A moncho process owns exactly one conversation
- * (`utils/session-live.js`, `docs/runtime/session-live`), so this host answers for that one
- * and refuses to inject into any other. A poll naming a different session is still *read*
- * — `loadStoredSession()` is a pure disk read and a board may inventory every conversation
- * from one endpoint — but a prompt for a session this process does not hold is refused
- * rather than queued, because queueing it would start a turn in a conversation the caller
- * did not name.
+ * **One process holds one session, and every other bubble gets its own process.** A moncho
+ * process owns exactly one conversation (`utils/session-live.js`, `docs/runtime/session-live`),
+ * so the session it holds is driven through the front end — the same `submit()` a typed
+ * prompt takes. A bubble naming any *other* id is not refused any more: it is run as its own
+ * process (`app/bubble-runner.js`), which claims its own id, keeps its own window and writes
+ * its own session file. Isolation is what a separate process already is, so the invariant is
+ * honoured rather than weakened to get it.
  *
- * Nothing here touches the model path: the host hands a prompt to the front end and reads
- * the session back.
+ * A prompt for a bubble that is already working is refused rather than raced: two concurrent
+ * turns on one conversation is the case `noodles.md` §16 lists as unspecified.
+ *
+ * Nothing here touches the model path: the host hands a prompt to the front end, or to a
+ * child process, and reads the session back.
  */
 
 /**
@@ -35,6 +40,9 @@ import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
  *   defaulting to loopback so a published port has to be asked for (`docs/runtime/published-ports`)
  * @param {Function} [options.loadSession] the reader, injected so the host is provable
  *   without a session on disk (the real one is `app/session-recorder.js#loadStoredSession`)
+ * @param {object|null} [options.bubbles] the bubble runner (`app/bubble-runner.js`), which
+ *   gives a bubble this process does not hold its own process; `null` disables it, so a
+ *   bubble that is not the held session is refused exactly as it was before
  * @param {Function} [options.log]
  */
 export function createNudelblaseHost({
@@ -46,7 +54,13 @@ export function createNudelblaseHost({
   host = DEFAULT_NUDELBLASE_HOST,
   loadSession = (id) => loadStoredSession(id),
   log = () => {},
+  bubbles = null,
 } = {}) {
+  // The bubble runner is built here rather than in the signature so it can use `log`: a
+  // default parameter cannot see a later one, and a bubble that fails must say so in the
+  // host log. `null` disables it, which is what a caller that wants the old refusal passes.
+  const bubbleRunner = bubbles === null ? createBubbleRunner({ log }) : bubbles;
+
   /**
    * The prompt ids this process has already handed over.
    *
@@ -67,29 +81,46 @@ export function createNudelblaseHost({
   const endpoint = createNudelblaseEndpoint({
     loadSession,
 
+    // The board, on disk, between this process and the bubble it spawns. The endpoint records
+    // what the holder sent and delivers what the agent produced; the bubble reads and writes
+    // the same two files through `read_nudelblase` / `attach_asset`
+    // (`utils/nudelblase-store.js`, `docs/protocol/nudelblase-assets`).
+    writeBoard,
+    readOutbox,
+    clearOutbox,
+
     /**
-     * Hand a prompt to the running conversation.
+     * Hand a prompt to a conversation.
      *
-     * The front end is the seam: `promptInput.submit()` settles an armed question when the
-     * session is idle — which is exactly the loop awaiting `cli.question()` — and queues the
-     * message when a turn is in flight (`app/prompt-input.js`). Either way the prompt reaches
-     * the loop through the path a typed one takes, so a remote prompt and a typed one cannot
-     * behave differently.
+     * Two paths, and which one is taken is decided by **which session the prompt names**:
+     *
+     *  - the session this process **holds** goes to the front end. `promptInput.submit()`
+     *    settles an armed question when the session is idle — exactly the loop awaiting
+     *    `cli.question()` — and queues the message when a turn is in flight
+     *    (`app/prompt-input.js`). A remote prompt and a typed one therefore cannot behave
+     *    differently.
+     *  - any **other** id is a bubble of its own, and gets its own process
+     *    (`app/bubble-runner.js`). That is what gives a board many bubbles without breaking
+     *    "one process holds one session": the child claims the id itself, keeps its own
+     *    window and writes its own session file.
      */
     inject: (prompt, { sessionId, messageId } = {}) => {
       const text = String(prompt ?? '');
       if (!text.trim()) return false;
 
-      // Only the session this process holds may be driven. A prompt for another session is
-      // refused rather than queued: the caller named a conversation nobody here is in.
-      const held = heldId();
-      if (!held || String(sessionId) !== String(held)) {
-        log(`[Nudelblase] refused a prompt for ${sessionId}: this process holds ${held ?? 'no session'}`);
-        return false;
-      }
-
       const key = `${sessionId}\u0000${messageId ?? text}`;
       if (injected.has(key)) return false;
+
+      const held = heldId();
+      const isHeld = Boolean(held) && String(sessionId) === String(held);
+
+      if (!isHeld) {
+        // A bubble this process does not hold. Its own process runs the turn, so the answer
+        // lands in the conversation the caller named rather than in this one.
+        const started = bubbleRunner.run(sessionId, text);
+        if (started) injected.add(key);
+        return started;
+      }
 
       const submit = tui?.promptInput?.submit;
       if (typeof submit !== 'function') return false;
@@ -102,14 +133,16 @@ export function createNudelblaseHost({
       return true;
     },
 
-    // The turn state is the process's own: a session this process does not hold is never
-    // working *here*, whatever it is doing somewhere else.
+    // The turn state of the held session is this process's own; a bubble's is its child
+    // process's, which is why the runner is asked rather than `abortManager`.
     isWorking: (sessionId) => {
-      if (String(sessionId) !== String(heldId())) return false;
+      if (String(sessionId) !== String(heldId())) return bubbleRunner.isWorking(sessionId);
       return Boolean(abortManager?.hasActiveTask);
     },
 
-    lastError: (sessionId) => (String(sessionId) === String(heldId()) ? lastError : null),
+    lastError: (sessionId) => (String(sessionId) === String(heldId())
+      ? lastError
+      : bubbleRunner.lastError(sessionId)),
 
     authorize: (request) => {
       if (!token) return { ok: true };
@@ -164,5 +197,16 @@ export function createNudelblaseHost({
       injected.clear();
       lastError = null;
     },
+    /**
+     * Kill every bubble process still running.
+     *
+     * Startup calls this with the socket (`main.js`): a child outliving the host that started
+     * it would keep writing turns into a conversation nobody is serving any more.
+     */
+    stop() {
+      bubbleRunner.stop();
+    },
+    /** The bubble runner, so a caller can inspect the pool (`stats()`). */
+    bubbles: bubbleRunner,
   };
 }

@@ -20,9 +20,11 @@ summary: >
   capability of the agent: nothing in the module, the spec or the tests names a caller.
 code:
   - path: utils/run-flags.js
-    symbols: [parseRunFlags, isHeadless, turnBudget, createFilePrompt, createPromptSource, EXEC_FLAG, PROMPT_FLAG, TURNS_FLAG, MODE_FLAG, STDIN_PATH]
+    symbols: [parseRunFlags, isHeadless, turnBudget, createFilePrompt, createPromptSource, EXEC_FLAG, PROMPT_FLAG, TURNS_FLAG, MODE_FLAG, SESSION_FLAG, STDIN_PATH, isSessionId]
   - path: utils/stdin-prompt.js
     symbols: [readStdinPrompt]
+  - path: app/session-open.js
+    symbols: [openStoredSession, restoreIntoWindow]
   - path: app/session-loop.js
     symbols: [askForPrompt, runSessionLoop]
   - path: main.js
@@ -39,6 +41,8 @@ tests:
       - --turns accepts a positive whole number and refuses zero, a negative and a fraction
       - "--turns with no value is refused, and does not swallow the flag after it"
       - --mode names the mode the session opens in
+      - --session names the session a run belongs to, and refuses an id that could escape
+      - opening a named session keeps the stored conversation instead of overwriting it
       - an unknown argument is refused rather than ignored
       - the flags parse in any order and repeated flags take the last value
       - a run is headless when a prompt is named, and also when only a budget is given

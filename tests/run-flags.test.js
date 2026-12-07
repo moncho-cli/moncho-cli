@@ -4,8 +4,13 @@ import { Readable } from 'node:stream';
 
 import {
   parseRunFlags, isHeadless, turnBudget, createFilePrompt, createPromptSource,
-  EXEC_FLAG, PROMPT_FLAG, TURNS_FLAG, MODE_FLAG, STDIN_PATH,
+  EXEC_FLAG, PROMPT_FLAG, TURNS_FLAG, MODE_FLAG, SESSION_FLAG, STDIN_PATH, isSessionId,
 } from '../utils/run-flags.js';
+import { openStoredSession, restoreIntoWindow } from '../app/session-open.js';
+import { createSessionRecorder } from '../app/session-recorder.js';
+import { ContextWindow } from '../app/context-window.js';
+import { loadSession, sessionChunks } from '../utils/session-store.js';
+import fs from 'node:fs';
 import { runSessionLoop, askForPrompt } from '../app/session-loop.js';
 import { createCommandRegistry } from '../app/commands.js';
 import { readStdinPrompt } from '../utils/stdin-prompt.js';
@@ -120,6 +125,63 @@ test('--turns with no value is refused, and does not swallow the flag after it',
   assert.equal(flags.exec, '/tmp/task.md', 'the flag after it is still parsed as itself');
   assert.equal(flags.errors.length, 1);
   assert.match(flags.errors[0], /positive whole number/);
+});
+
+test('--session names the session a run belongs to, and refuses an id that could escape', () => {
+  // A session id is normally a timestamp the recorder mints, which makes a run's
+  // conversation an accident of when it started. `--session` is what lets a caller that
+  // already knows which conversation it means name it (`docs/runtime/run-flags`).
+  const flags = parseRunFlags([EXEC_FLAG, '/tmp/task.md', SESSION_FLAG, 'nud_abc123']);
+  assert.equal(flags.session, 'nud_abc123');
+  assert.deepEqual(flags.errors, []);
+
+  // An id that could escape the sessions directory is refused *at the argument*, so the
+  // message can name the flag that was wrong rather than surfacing as a filesystem error.
+  for (const bad of ['../escape', 'a/b', 'a\\b', '']) {
+    const refused = parseRunFlags([SESSION_FLAG, bad]);
+    assert.equal(refused.session, null, `${JSON.stringify(bad)} must not be taken`);
+    assert.ok(refused.errors.length > 0, `${JSON.stringify(bad)} must be refused`);
+  }
+  assert.equal(isSessionId('nud_abc123'), true);
+  assert.equal(isSessionId('../escape'), false);
+});
+
+test('opening a named session keeps the stored conversation instead of overwriting it', () => {
+  // The rule this case exists for: naming an id is not the same as opening it. A recorder
+  // pointed at an id has an empty window, so saving without loading the record would write
+  // that empty window over the stored conversation — the file keeps the name and loses the
+  // history. `openStoredSession()` + `restoreIntoWindow()` is the half that prevents it.
+  const dir = `agent/sessions-test-open-${process.pid}`;
+  fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    const id = 'nud_abc123';
+    const first = createSessionRecorder({ id, dir });
+    first.save([
+      { role: 'user', content: 'chart the revenue' },
+      { role: 'assistant', content: 'done' },
+    ], { reason: 'turn' });
+
+    // A session that is not on disk yet is the ordinary first turn of a new conversation.
+    assert.equal(openStoredSession('nud_never_seen', { dir }), null);
+
+    const opened = openStoredSession(id, { dir });
+    assert.equal(opened.id, id);
+    assert.equal(opened.chunks.length, 2, 'the stored conversation is read back');
+
+    // Restoring puts it in the window, so the next turn continues rather than replaces.
+    const window = new ContextWindow({ maxTokens: 1_000_000 });
+    const restored = restoreIntoWindow({ contextWindow: window, usage: { replace: () => {} } }, opened);
+    assert.equal(restored, true);
+    window.add({ role: 'user', content: 'and the costs?' });
+
+    createSessionRecorder({ id, dir }).save(window.chunks, { reason: 'turn' });
+    const kept = sessionChunks(loadSession(id, { dir }));
+    assert.equal(kept.length, 3, 'the history survived and the new turn was appended');
+    assert.equal(kept[0].content, 'chart the revenue');
+    assert.equal(kept.at(-1).content, 'and the costs?');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('--mode names the mode the session opens in', () => {

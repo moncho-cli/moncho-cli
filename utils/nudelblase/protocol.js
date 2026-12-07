@@ -120,14 +120,35 @@ export function isBatch(body) {
  * The CORS headers an agent serving a browser holder must send (`noodles.md` §4.4).
  *
  * A web UI POSTs cross-origin, so the preflight and the response both need these. The
- * header set is fixed rather than configurable because a holder that needs different
- * ones is a holder the protocol does not describe.
+ * protocol names three headers a holder may send, and those are the floor — always
+ * allowed, whatever the holder asks for.
+ *
+ * Beyond that floor the answer is **permissive on purpose**: `noodles.md` §3 asks an agent
+ * that serves a browser to "send permissive CORS headers and rely on §9 for its actual
+ * access control". A holder is free to send headers of its own — a board sending
+ * `x-nudelblase-id` is the case that found this — and a fixed list does not merely refuse
+ * them: the browser blocks the request *before it is sent*, so the holder sees a CORS
+ * failure with no status at all and the agent logs nothing, because nothing arrived.
+ * Reflecting what the preflight asked for is what stops the list becoming a whack-a-mole
+ * of holder headers. It grants no access on its own: §9's token is the access control.
+ *
+ * @param {string} origin the holder's origin, or `*`
+ * @param {string} requested the `Access-Control-Request-Headers` the preflight asked for
+ * @returns {object} the headers
  */
-export function corsHeaders(origin = '*') {
+export function corsHeaders(origin = '*', requested = '') {
+  const floor = ['content-type', 'authorization', SESSION_HEADER];
+  const asked = String(requested ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+  // Deduplicated and floor-first, so the header a browser reads is stable rather than
+  // depending on the order the holder happened to list its own names in.
+  const allowed = [...new Set([...floor, ...asked])];
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-methods': 'POST, OPTIONS',
-    'access-control-allow-headers': `content-type, authorization, ${SESSION_HEADER}`,
+    'access-control-allow-headers': allowed.join(', '),
     'access-control-max-age': '600',
   };
 }

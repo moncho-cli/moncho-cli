@@ -266,6 +266,40 @@ test('the preflight is answered, so a browser holder can POST cross-origin', asy
   }
 });
 
+test('the preflight reflects a holder header of its own, so the browser is not blocked', async () => {
+  // The case that found this: a board sent `x-nudelblase-id`, which is not one of the
+  // protocol's three headers. A fixed allow-list does not merely refuse it — the browser
+  // blocks the request *before sending it*, so the holder sees a CORS failure with no
+  // status and the agent logs nothing, because nothing arrived. `noodles.md` §3 asks for
+  // permissive CORS with §9 as the access control, so the preflight reflects what was
+  // asked for on top of the protocol's floor.
+  const store = stubStore([]);
+  const endpoint = createNudelblaseEndpoint({ loadSession: store.loadSession, log: () => {} });
+  const server = endpoint.listen({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+
+  try {
+    const preflight = await fetch(`http://127.0.0.1:${port}/nudelblase`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://board.example',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type, authorization, x-nudelblase-id',
+      },
+    });
+    assert.equal(preflight.status, 204);
+    const allowed = preflight.headers.get('access-control-allow-headers');
+    assert.match(allowed, /x-nudelblase-id/, 'the holder\'s own header must be allowed');
+    // The protocol's floor is still there, whether or not the holder asked for it.
+    assert.match(allowed, /content-type/);
+    assert.match(allowed, /authorization/);
+    assert.match(allowed, /x-nudelblase-session/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('an unauthorized caller is refused with 401, and a forbidden one with 403', async () => {
   // The store holds a chunk so the authorized call has something to answer with: an
   // empty session and an empty holder would be the honest 204, which proves nothing here.

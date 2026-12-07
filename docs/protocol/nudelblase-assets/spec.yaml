@@ -1,0 +1,46 @@
+id: protocol/nudelblase-assets
+domain: protocol
+title: The board, and the tools that reach it
+status: active
+summary: >
+  An agent driven through the nudelblase endpoint was never told what it was working on: the
+  prompt arrived as text, so an agent asked "what assets are in the nudelblase?" ran `ls -la`
+  and `find . -iname "*asset*"` — it went looking in the project folder because that was the
+  only thing it had ever been told about. The board now travels on disk between the parent that
+  serves the endpoint and the child it spawns, and the agent reaches it through two tools:
+  `read_nudelblase` answers the board as the holder last sent it, and `attach_asset` hands back
+  what the agent produced. Both are offered only to a bubble and allowed in every mode, because
+  they touch the board and never the project. The board is recorded before the prompt is handed
+  over, produced assets are delivered on the following poll and only when no turn is in flight,
+  and the outbox is emptied once delivered so a later poll can still answer 204.
+code:
+  - path: utils/nudelblase-store.js
+    symbols: [BOARD_FILE, OUTBOX_FILE, boardPath, outboxPath, writeBoard, readBoard, readOutbox, appendAsset, clearOutbox]
+  - path: utils/nudelblase-brief.js
+    symbols: [BRIEF_MARKER, MAX_BRIEF_CHARS, registerNudelblaseBrief, getNudelblaseBrief, clearNudelblaseBrief, formatNudelblaseBrief, nudelblaseBriefMessage]
+  - path: tools/read_nudelblase.js
+    symbols: [definition, execute]
+  - path: tools/attach_asset.js
+    symbols: [definition, execute]
+  - path: app/nudelblase-endpoint.js
+    symbols: [createNudelblaseEndpoint]
+  - path: app/mode-policy.js
+    symbols: [NUDELBLASE_TOOLS, refusalForMode, toolsForMode]
+  - path: main.js
+    symbols: [main]
+tests:
+  - path: tests/nudelblase-assets.test.js
+    cases:
+      - the board the holder sent is written on every poll, so the bubble reads it as it was
+      - read_nudelblase answers the board instead of the project folder, which is the whole point
+      - read_nudelblase says so plainly when the board holds no assets
+      - read_nudelblase refuses with a code when no board has been received
+      - attach_asset appends to the outbox and the endpoint delivers it on the next poll
+      - an asset is keyed by id, so producing it twice replaces rather than duplicates
+      - the outbox is emptied once delivered, so a later poll can still answer 204
+      - an asset is not delivered while a turn is in flight, because it is not finished work
+      - the board tools are offered to a bubble and never to a terminal session
+      - the board tools are allowed in every mode, because they touch the board and not the project
+      - the store keeps the board inside the session folder, and refuses an id that could escape
+      - the brief renders the assets, requests and state of the bubble, and says the board is not the project folder
+      - the brief is bounded, so a huge board cannot spend the window

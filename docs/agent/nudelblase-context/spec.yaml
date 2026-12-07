@@ -1,0 +1,34 @@
+id: agent/nudelblase-context
+domain: agent
+title: What the agent is told when it serves a board
+status: active
+summary: >
+  An agent driven through the nudelblase endpoint is serving a board, not a terminal, and the
+  agent prompt is written for the terminal: it explains a transcript, echoed tool results and a
+  session folder, none of which the person on the other side of a bubble can see or cares
+  about. One system message says who is reading instead: write few and short messages — an
+  opening line, one or two status lines, a final line — never mention the session, its folder,
+  task.md or the container, and attach the assets produced rather than describing them in prose.
+  The block rides the request prelude rather than the window, so it is host data that survives a
+  compaction and stays byte-identical for the process, and it is sent only when the bubble flag
+  is set, so an ordinary terminal session sends exactly what it sent before.
+code:
+  - path: utils/nudelblase-context.js
+    symbols: [NUDELBLASE_MARKER, BUBBLE_ENV, formatNudelblaseBlock, nudelblaseBlockMessage]
+  - path: app/bubble-runner.js
+    symbols: [createBubbleRunner, BUBBLE_MAX_INFLIGHT]
+  - path: app/conversation-manager.js
+    symbols: [ConversationManager]
+  - path: app/context-window.js
+    symbols: [ContextWindow]
+tests:
+  - path: tests/nudelblase-context.test.js
+    cases:
+      - the block asks for few, short messages and names the three it wants
+      - the block forbids talking about the session, its folder and the container
+      - the block tells the agent the board cares about assets, not a transcript
+      - without the bubble flag there is no block, so a terminal session is unchanged
+      - the flag is what decides, and a blank value reads as unset
+      - the block is one system message, and it is byte-identical on every call
+      - the block rides the agent request, after the prompt and before the conversation
+      - the block is never a window chunk, so the session record stays the conversation

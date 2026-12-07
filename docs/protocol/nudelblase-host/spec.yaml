@@ -5,17 +5,21 @@ status: active
 summary: >
   The host supplies the endpoint's injected seams from the running process: the stored
   session to read, the front end to inject a prompt into, and the turn state to report. One
-  process holds one session, so a poll naming another session is still read — a board may
-  inventory every conversation from one endpoint — while a prompt for a session this process
-  does not hold is refused rather than queued. A remote prompt reaches the loop through the
-  same seam a typed one takes, and the host remembers what it injected so a prompt whose
-  turn has not yet written its first chunk cannot start the same turn twice. A failed turn
-  is recorded and reported as an error phase, and cleared by the next turn that lands.
-  Listening is opt-in and the socket is closed when the loop ends, and the bearer token is
-  checked with 401 told apart from 403.
+  process holds one session, so the session it holds is driven through the front end, while a
+  bubble naming any other id is given its own process (`app/bubble-runner.js`) — which claims
+  the id itself, keeps its own window and writes its own session file, so isolation is what a
+  separate process already is rather than a weakened invariant. A poll naming another session
+  is still read, because a board may inventory every conversation from one endpoint. A remote
+  prompt reaches the loop through the same seam a typed one takes, and the host remembers what
+  it injected so a prompt whose turn has not yet written its first chunk cannot start the same
+  turn twice. A failed turn is recorded and reported as an error phase, and cleared by the next
+  turn that lands. Listening is opt-in and the socket is closed when the loop ends, and the
+  bearer token is checked with 401 told apart from 403.
 code:
   - path: app/nudelblase-host.js
     symbols: [createNudelblaseHost]
+  - path: app/bubble-runner.js
+    symbols: [createBubbleRunner, BUBBLE_MAX_INFLIGHT]
   - path: app/session-loop.js
     symbols: [runSessionLoop, askForPrompt, isExitInput]
   - path: config/constants.js
@@ -24,7 +28,7 @@ tests:
   - path: tests/nudelblase-host.test.js
     cases:
       - "the host injects a prompt for the session it holds, through the front end"
-      - "a prompt for a session this process does not hold is refused, not queued"
+      - "a prompt for a bubble this process does not hold is given its own process, not queued here"
       - "the same prompt is injected once, even before the store has recorded it"
       - "a turn in flight reads as working, and an idle session as idle"
       - "a failed turn is reported as an error phase, and a landed turn clears it"
@@ -33,3 +37,12 @@ tests:
       - "the host exposes the handler and never listens unless a port was asked for"
       - "the host binds loopback unless an interface is asked for, and the one it is given when it is"
       - "reset() forgets what was injected, so a resumed conversation is not deduped against it"
+  - path: tests/bubble-runner.test.js
+    cases:
+      - "a bubble gets its own process, named by --session so the answer lands in it"
+      - "the child does not open the endpoint port, because the parent is the one serving"
+      - "one turn at a time per bubble, so two concurrent turns never race"
+      - "the pool bounds how many bubbles run at once"
+      - "a turn that landed clears the failure, and one that did not becomes the state"
+      - "stop() kills every bubble still running"
+      - "the default bound is the configured one, and a broken value falls back to one"

@@ -23,7 +23,6 @@ are to be interpreted as described in RFC 2119.
 This document is the normative source. Where this document and any implementation
 disagree, this document wins and the implementation has a bug. §14 is a checklist a
 collaborator can use to verify an implementation without reading the whole document.
-
 **Reading paths.** To write an **agent**, read §1, §2, §3, §4, §5, §6, §8, §9, §10, §11,
 §12, §13 and §14. To write a **holder**, read §1, §2, §3, §4, §5, §6, §7, §8, §9, §10,
 §11, §12, §13 and §14. Both roles are specified here because a peer that can do one can
@@ -378,6 +377,39 @@ handing over a picture costs a URI, not a payload.
 - An asset that cannot be fetched MUST be reported **unreachable**, never rendered as if
   present — a reader cannot tell a broken asset from an empty one otherwise.
 
+### 5.1 The two byte routes
+
+An asset's `uri` is a promise: the peer named by `source` will serve those bytes. The
+protocol therefore fixes the shape of the route that keeps the promise, in **both
+directions**, because a board and an agent each serve what the other cannot reach.
+
+**The agent's asset route.** An agent that creates an asset publishes it at a URI under its
+own origin — `https://agent.example/asset/a1`, or a path relative to `agentUri`. A `GET` on
+that URI returns the bytes with a `Content-Type` matching the asset's `kind`. The agent MAY
+require the credential of §9.
+
+**The holder's content route.** Symmetric, and the reason §5 needs no special case: a holder
+that creates an asset publishes it at a URI under *its* own origin. A board serving
+`/api/content/:id` is the shape this document assumes, and it is now specified rather than
+assumed.
+
+A peer MUST NOT publish an asset at a URI it does not serve, and MUST NOT publish a `blob:`
+URI (§5). An agent that creates no assets needs no asset route at all.
+
+### 5.2 Reading bytes when a credential is required
+
+An `<img src>` cannot send an `Authorization` header, so a byte route that requires §9's
+credential is unreachable from a browser view — which is the holder a board usually is.
+
+- A byte route MAY accept the credential as a query parameter: `?token=<value>`.
+- A peer that accepts a query credential SHOULD mint a **short-lived, single-asset** value
+  rather than the long-lived token, because a URL reaches server logs, browser history and
+  `Referer` headers. **The long-lived token MUST NOT be placed in a URL.**
+- A byte route MAY be unauthenticated when the asset `id` is unguessable, but a peer that
+  does so MUST NOT treat that `id` as a credential for anything else.
+- A `401` on a byte route carries no body beyond the error object of §4.2, and a view MUST
+  report the asset **unreachable** rather than rendering it as present.
+
 ---
 
 ## 6. The request channel — what the agent needs from the holder
@@ -405,6 +437,7 @@ them out of band.
 | `state` | `requested` \| `fulfilled` \| `refused` \| `unreachable` | REQUIRED. |
 | `uri` | string | REQUIRED for `kind: "fetch"`. |
 | `detail` | string | OPTIONAL. Why a request was refused or unreachable. |
+| `uploadUri` | string | OPTIONAL. Where to POST the bytes, for `kind: "fetch"` (§6.1). |
 
 | `kind` | What the holder does |
 | --- | --- |
@@ -421,6 +454,29 @@ them out of band.
 **This is the piggyback.** The holder polls; the reply says "send me the content at such
 a URI"; the holder fulfils it and the next poll carries the result. No second channel, no
 push, no callback address.
+
+### 6.1 Fulfilling a `fetch`
+
+A `fetch` request names bytes the agent needs and the holder can reach. The holder fulfils it
+one of two ways, and **the agent MUST accept either**:
+
+| Method | What the holder does | When |
+| --- | --- | --- |
+| **Add an asset** | Fetches the bytes, serves them at its own content route (§5.1), and adds an asset with `source: "holder"` to the object it next sends. | Always available. The default, and the one that needs no route on the agent. |
+| **POST to the agent** | `POST`s the bytes to the `uploadUri` the request carries. | Large content, or content the agent must have on disk before its next turn. |
+
+- The agent MAY carry `uploadUri` on a `fetch` request, naming where the holder may POST the
+  bytes. An agent that never wants a direct POST simply omits it, and the holder falls back
+  to adding an asset.
+- A `POST` to `uploadUri` carries the bytes as the body, with a `Content-Type` the agent can
+  read. The agent answers `200` when it has stored them, and `4xx` with an `error.code`
+  (§4.2) when it has not.
+- **The upload route is not `agentUri`.** A body POSTed to it is bytes, never a message: an
+  agent MUST NOT treat it as a prompt, and MUST NOT run a turn because of it.
+- Whichever method is used, the holder moves the request's `state` to `fulfilled` — or to
+  `refused`/`unreachable` with a `detail` (§6).
+- The agent learns the outcome on its next poll, from the request's `state` and from the
+  asset that appeared. It MUST NOT re-issue a request it can see is answered (§3.3).
 
 ---
 
@@ -684,12 +740,16 @@ one without reading the rest of this document.
 - [ ] The creator serves the asset; no bytes are copied into the document (§5).
 - [ ] `blob:` URIs are never used (§5).
 - [ ] An unfetchable asset is reported unreachable, never rendered as present (§5).
+- [ ] A byte route serves the bytes the `uri` promises, in both directions (§5.1).
+- [ ] A credential in a URL is short-lived and single-asset, never the long-lived token (§5.2).
 
 **Requests**
 
 - [ ] `fetch` and `branch` are the kinds; `state` is one of the four (§6).
 - [ ] A request is not re-issued once it is answered in the incoming object (§6).
 - [ ] A holder that cannot fulfil a request says so with a `detail` (§6).
+- [ ] A `fetch` is fulfilled by adding an asset or by POSTing to `uploadUri`, and the agent accepts either (§6.1).
+- [ ] A body POSTed to an upload route is bytes, never a message, and starts no turn (§6.1).
 
 **Branching**
 
@@ -739,8 +799,6 @@ These are known holes, listed so a reader is not misled into thinking they are s
   Idempotence covers a repeated *reply*, not two concurrent *turns*.
 - **Asset size limits** — an agent may refuse with `413`, but no default is fixed.
 - **Transport security** — when TLS is required rather than recommended.
-- **The holder's content route** — a board serving assets at `/api/content/:id` is assumed
-  but not specified.
 - **The `meta` member** on a message (§1.3) — reserved, shape undefined.
 - **Authentication mechanisms** — bearer tokens are named, but no scheme is fixed.
 - **Multi-agent bubbles** — one nudelblase served by more than one agent.

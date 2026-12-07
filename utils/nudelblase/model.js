@@ -141,6 +141,11 @@ export function normalizeRequest(input = {}) {
   };
   if (typeof source.uri === 'string' && source.uri.trim()) request.uri = source.uri.trim();
   if (typeof source.why === 'string' && source.why.trim()) request.why = source.why.trim();
+  // Where the holder may POST the bytes for a `fetch` (`noodles.md` §6.1). Kept because a
+  // request that named a route and lost it would leave the holder with no way to fulfil it.
+  if (typeof source.uploadUri === 'string' && source.uploadUri.trim()) {
+    request.uploadUri = source.uploadUri.trim();
+  }
   return request;
 }
 

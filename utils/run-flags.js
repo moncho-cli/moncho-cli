@@ -39,8 +39,37 @@ export const PROMPT_FLAG = '--prompt';
 export const TURNS_FLAG = '--turns';
 export const MODE_FLAG = '--mode';
 
+/**
+ * `--session <id>`: run this prompt in a **named** session rather than a fresh timestamped
+ * one (`docs/runtime/run-flags`).
+ *
+ * A session id is normally a timestamp, minted by the recorder, which makes a run's session
+ * an accident of when it started. That is right for a person at a keyboard and wrong for a
+ * program: a caller that already knows which conversation it means — a board driving one
+ * bubble, a harness continuing one thread — has to be able to *name* it, or every run opens a
+ * new conversation and the answer lands somewhere the caller is not looking.
+ *
+ * The id is refused if it could escape the sessions directory, at the argument, so the
+ * message can name the flag that was wrong.
+ */
+export const SESSION_FLAG = '--session';
+
 /** The `--exec` value that means "the prompt is what was piped to stdin". */
 export const STDIN_PATH = '-';
+
+/**
+ * Is a `--session` value usable as a session id?
+ *
+ * The rule mirrors `utils/session-store.js#safeSessionName`, and it is duplicated here on
+ * purpose: the flag parser is pure and must not reach into the store, but a value that could
+ * escape the sessions directory has to be refused *at the argument*, where the caller can see
+ * which argument was wrong, rather than becoming a filesystem error later.
+ */
+export function isSessionId(value) {
+  const name = String(value ?? '').trim();
+  if (!name) return false;
+  return !name.includes('/') && !name.includes('\\') && !name.includes('..');
+}
 
 /** Does this argument look like a flag rather than a value? */
 function looksLikeFlag(value) {
@@ -63,7 +92,7 @@ function looksLikeFlag(value) {
  * refused on its own terms rather than being re-read as a stray argument.
  *
  * @param {string[]} argv the arguments after the script name
- * @returns {{exec: string|null, prompt: string|null, turns: number|null, mode: string|null, errors: string[]}}
+ * @returns {{exec: string|null, prompt: string|null, turns: number|null, mode: string|null, session: string|null, errors: string[]}}
  */
 export function parseRunFlags(argv = []) {
   const list = Array.isArray(argv) ? argv.map((value) => String(value)) : [];
@@ -72,6 +101,7 @@ export function parseRunFlags(argv = []) {
   let prompt = null;
   let turns = null;
   let mode = null;
+  let session = null;
 
   /**
    * The value offered to the flag at `index`.
@@ -98,7 +128,7 @@ export function parseRunFlags(argv = []) {
   for (let index = 0; index < list.length; index += 1) {
     const arg = list[index];
 
-    const flag = [EXEC_FLAG, PROMPT_FLAG, TURNS_FLAG, MODE_FLAG]
+    const flag = [EXEC_FLAG, PROMPT_FLAG, TURNS_FLAG, MODE_FLAG, SESSION_FLAG]
       .find((name) => arg === name || arg.startsWith(`${name}=`));
 
     if (!flag) {
@@ -115,7 +145,9 @@ export function parseRunFlags(argv = []) {
         ? 'a positive whole number of turns'
         : flag === MODE_FLAG
           ? 'a mode name'
-          : flag === PROMPT_FLAG ? 'the prompt text' : 'a path to a file holding the prompt';
+          : flag === SESSION_FLAG
+            ? 'a session id'
+            : flag === PROMPT_FLAG ? 'the prompt text' : 'a path to a file holding the prompt';
       errors.push(`${flag} needs ${needed}`);
       continue;
     }
@@ -137,6 +169,18 @@ export function parseRunFlags(argv = []) {
       continue;
     }
 
+    if (flag === SESSION_FLAG) {
+      // Refused at the argument rather than sanitised: an id that could escape the
+      // sessions directory is a caller mistake, and quietly rewriting it would open a
+      // *different* conversation than the one that was named (`utils/session-store.js`).
+      if (!isSessionId(value)) {
+        errors.push(`${SESSION_FLAG} must be a plain session id (got "${value}")`);
+        continue;
+      }
+      session = String(value).trim();
+      continue;
+    }
+
     if (flag === PROMPT_FLAG) {
       prompt = value;
       continue;
@@ -153,7 +197,7 @@ export function parseRunFlags(argv = []) {
     errors.push(`${EXEC_FLAG} and ${PROMPT_FLAG} both name a prompt; give one`);
   }
 
-  return { exec, prompt, turns, mode, errors };
+  return { exec, prompt, turns, mode, session, errors };
 }
 
 /**

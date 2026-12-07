@@ -14,7 +14,7 @@ import { createSkinProposer } from './app/skin-prompt.js';
 import { applyProjectSkin, currentSkin } from './app/skin-host.js';
 import { callOllama } from './api/ollama.js';
 import { createSessionMode } from './app/session-mode.js';
-import { toolsForMode, gateForMode } from './app/mode-policy.js';
+import { toolsForMode, gateForMode, NUDELBLASE_TOOLS } from './app/mode-policy.js';
 import { createModeController } from './app/mode-controller.js';
 import { createNoticeSink } from './app/notice-sink.js';
 import { createToolEcho } from './app/tool-echo.js';
@@ -33,6 +33,8 @@ import { takeQueuedPrompt } from './app/message-queue.js';
 import { registerSession, registerTrackingNotifier, registerCollapseNotifier, registerLogger, registerSubAgentService } from './utils/host.js';
 import { createLogger, logEvent } from './utils/logger.js';
 import { createTrackingAnnouncer } from './app/tracking-block.js';
+import { registerNudelblaseBrief } from './utils/nudelblase-brief.js';
+import { readBoard } from './utils/nudelblase-store.js';
 import { createCollapseNotifier } from './app/collapse-notice.js';
 import {
   CONTEXT_MAX_LENGTH_OVERRIDE, BASE_URL, API_KEY, MODEL, describeModel,
@@ -40,6 +42,7 @@ import {
   NUDELBLASE_PORT, NUDELBLASE_TOKEN, NUDELBLASE_HOST,
 } from './config/constants.js';
 import { createNudelblaseHost } from './app/nudelblase-host.js';
+import { openStoredSession, restoreIntoWindow } from './app/session-open.js';
 import { ensureTrackingFiles } from './utils/tracking-store.js';
 import { resolveContextSize, formatContextLimit } from './utils/context-size.js';
 import { describeCompactionSplit } from './utils/compaction.js';
@@ -201,7 +204,18 @@ async function main() {
 
   // Half 1 of the mode policy (app/mode-policy.js): the provider is only offered the
   // tools the mode allows, so a read-only session is never *invited* to write.
-  const getTools = () => toolsForMode(sessionMode.mode, tools);
+  // Half 1 of the mode policy (app/mode-policy.js): the provider is only offered the
+  // tools the mode allows, so a read-only session is never *invited* to write.
+  //
+  // A **bubble** (`app/bubble-runner.js` sets the flag) is additionally offered the two
+  // board tools (`app/mode-policy.js#NUDELBLASE_TOOLS`): a terminal session has no board,
+  // and a tool that could only answer `NO_SESSION` costs tokens to send for nothing.
+  const isBubble = Boolean(String(process.env.MONCHO_NUDELBLASE_BUBBLE ?? '').trim());
+  const bubbleTools = tools.filter((tool) => NUDELBLASE_TOOLS.includes(tool?.function?.name));
+  const getTools = () => {
+    const offered = toolsForMode(sessionMode.mode, tools);
+    return isBubble ? [...offered, ...bubbleTools] : offered;
+  };
   const getAbortSignal = () => abortManager.signal;
   // The mid-turn session autosave (app/session-autosave.js), late-bound like the other
   // hooks because it writes *through* `saveSession`, which snapshots the manager: a
@@ -278,12 +292,41 @@ async function main() {
     model: label,
     stateOf: () => sessionMode.toJSON(),
     skinOf: () => currentSkin(),
+    // `--session <id>` names the conversation this run belongs to (`docs/runtime/run-flags`).
+    // Without it the recorder mints a timestamped id, which is right for a person at a
+    // keyboard and wrong for a caller that already knows which conversation it means.
+    id: flags.session ?? null,
     logger,
     log,
   });
   const sessions = record.sessions;
   const saveSession = record.saveSession;
   autosave = record.autosave;
+
+  // Opening a **named** session is not the same as naming it. The recorder now points at the
+  // id, but its window is still empty, so the first save would write that empty window over
+  // the stored conversation — the file would keep the name and lose the history. Loading the
+  // record and putting it in the window is what makes `--session <id>` continue a
+  // conversation instead of truncating it (`app/session-open.js`).
+  if (flags.session) {
+    const opened = openStoredSession(flags.session);
+    if (opened) {
+      restoreIntoWindow(manager, opened);
+      // The identity's own facts travel with it: the start date, the model that answered and
+      // the title the conversation was written with, so the record keeps saying when the
+      // conversation started rather than when it was reopened.
+      sessions.adopt(opened.id, {
+        createdAt: opened.createdAt,
+        model: opened.model,
+        title: opened.title ?? undefined,
+      });
+      sessionMode.restore(opened.mode);
+      log(`[Session] Continuing ${opened.id} (${opened.chunks.length} chunks).`);
+    } else {
+      // Not on disk yet: the ordinary first turn of a new conversation under a chosen id.
+      log(`[Session] Starting ${flags.session}.`);
+    }
+  }
 
   // The nudelblase endpoint (app/nudelblase-host.js, docs/protocol/nudelblase-endpoint):
   // moncho as a protocol **agent**. It is built over the session recorder, the front end and
@@ -330,11 +373,23 @@ async function main() {
   }));
 
   // Register the session, then give its folder the two tracking files it owns
-  // (agent/sessions/<id>/task.md and implementation_plan.md, docs/agent/task-tracking).  // A fresh session inherits a root `task.md` when there is one, so an operator with a
+  // (agent/sessions/<id>/task.md and implementation_plan.md, docs/agent/task-tracking).
+  // A fresh session inherits a root `task.md` when there is one, so an operator with a
   // checklist in the tree keeps working; the bytes written are canonical.
   registerSession(sessions);
   ensureTrackingFiles();
 
+  // A **bubble** is handed the board its parent received, so the agent knows what it is
+  // working on instead of going to look in the project folder (`utils/nudelblase-store.js`,
+  // `docs/protocol/nudelblase-assets`). The file is read here, in the child, because the
+  // parent that wrote it is a different process.
+  if (isBubble) {
+    try {
+      registerNudelblaseBrief(readBoard(sessions.id));
+    } catch (error) {
+      log(`[Nudelblase] could not read the board for ${sessions.id}: ${error?.message ?? error}`);
+    }
+  }
     // `--continue`: reopen the newest session of *this* era instead of starting a new one
     // (`docs/runtime/session-version`, `docs/runtime/session-compat`). The runner only says
     // it was asked for; the choice is made here because this is the process that can read
@@ -558,6 +613,9 @@ async function main() {
   // The endpoint's socket is closed with the session it serves: a listener outliving the
   // conversation would answer polls about a session nobody holds any more.
   nudelblase.server?.close();
+  // And the bubble processes it started go with it (`app/bubble-runner.js`): a child
+  // outliving the host would keep writing turns into a conversation nobody is serving.
+  nudelblase.stop();
   cli.close();
 }
 

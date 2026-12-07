@@ -20,6 +20,7 @@ import {
   resolveSessionId,
   stateFromSession,
 } from './nudelblase-bridge.js';
+import { clearOutbox, readOutbox, writeBoard } from '../utils/nudelblase-store.js';
 
 /**
  * The nudelblase endpoint — moncho as a protocol **agent** (`noodles.md` §3, §11).
@@ -125,6 +126,11 @@ export function createNudelblaseEndpoint({
   authorize = () => ({ ok: true }),
   log = () => {},
   maxBodyBytes = MAX_BODY_BYTES,
+  // The board, on disk, between this process and the bubble it spawns
+  // (`utils/nudelblase-store.js`). Injected so the exchange is provable without a filesystem.
+  writeBoard = null,
+  readOutbox = () => ({ assets: [] }),
+  clearOutbox = null,
 } = {}) {
   if (typeof loadSession !== 'function') {
     throw new TypeError('createNudelblaseEndpoint needs a loadSession(id) function.');
@@ -163,6 +169,18 @@ export function createNudelblaseEndpoint({
     }
     const sessionId = resolved.id;
 
+    // The board is recorded **before** the prompt is handed over, so the bubble reads the
+    // board as it was on the turn that started — not as it was when the process booted. This
+    // is what stops an agent asked "what assets are in the nudelblase?" from going to look in
+    // the project folder: the answer is on disk, and `read_nudelblase` reads it.
+    if (typeof writeBoard === 'function') {
+      try {
+        writeBoard(sessionId, object);
+      } catch (error) {
+        log(`[Nudelblase] could not record the board for ${sessionId}: ${error?.message ?? error}`);
+      }
+    }
+
     const stored = currentMessages(sessionId);
     const holderMessages = object.conversation?.messages ?? [];
 
@@ -182,6 +200,18 @@ export function createNudelblaseEndpoint({
     const working = Boolean(isWorking(sessionId)) || injected > 0;
     const error = lastError(sessionId);
 
+    // Assets the agent produced, delivered on the poll that follows the turn that made them.
+    // Only when no turn is in flight: an asset is finished work, and handing one over
+    // mid-turn would deliver a file the agent is still writing.
+    let produced = [];
+    if (!working) {
+      try {
+        produced = readOutbox(sessionId)?.assets ?? [];
+      } catch (err) {
+        log(`[Nudelblase] could not read the outbox for ${sessionId}: ${err?.message ?? err}`);
+      }
+    }
+
     // The state is reported only when it **changed**. A phase is a fact about now, so
     // sending it on every poll would make every reply non-empty and `204` unreachable —
     // and a reply that is never empty is a reply that cannot be idempotent
@@ -192,6 +222,7 @@ export function createNudelblaseEndpoint({
 
     const reply = buildReply(object.id, {
       messages: missing,
+      assets: produced,
       ...(stateChanged ? { state: nextState } : {}),
     });
 
@@ -202,6 +233,16 @@ export function createNudelblaseEndpoint({
       // endpoint's own bug, so it is reported rather than shipped to a board.
       log(`[Nudelblase] refusing to send an invalid reply: ${describeResult(check)}`);
       return { status: STATUS.BAD_REQUEST, body: { error: 'INVALID_REPLY', detail: describeResult(check) } };
+    }
+    // The assets are the holder's now, so the outbox is emptied: re-delivering them would be
+    // harmless (assets merge by id) but would keep every later poll non-empty and `204`
+    // unreachable (`noodles.md` §3.2).
+    if (produced.length && typeof clearOutbox === 'function') {
+      try {
+        clearOutbox(sessionId);
+      } catch (err) {
+        log(`[Nudelblase] could not clear the outbox for ${sessionId}: ${err?.message ?? err}`);
+      }
     }
     return { status: STATUS.OK, body: reply };
   };
@@ -219,9 +260,14 @@ export function createNudelblaseEndpoint({
     const url = new URL(request.url ?? '/', 'http://localhost');
 
     // The preflight is answered before anything else, because a browser holder cannot
-    // send the real request until it has been (`noodles.md` §4.4).
+    // send the real request until it has been (`noodles.md` §4.4). The holder's own
+    // `Access-Control-Request-Headers` is reflected, so a board sending a header of its
+    // own (not just the protocol's three) is not blocked before the request is made.
+    // Only the preflight needs it: `Access-Control-Allow-Headers` is a preflight-only
+    // directive, and the reply itself needs no more than the allow-origin it already has.
     if (request.method === 'OPTIONS') {
-      response.writeHead(STATUS.NO_CONTENT, corsHeaders());
+      const requested = request.headers['access-control-request-headers'];
+      response.writeHead(STATUS.NO_CONTENT, corsHeaders('*', requested));
       response.end();
       return;
     }

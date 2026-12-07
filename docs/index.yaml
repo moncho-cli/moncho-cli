@@ -32,6 +32,7 @@ specs:
   - agent/command-capture
   - agent/task-tracking
   - agent/session-context
+  - agent/nudelblase-context
   - agent/project-discovery
   - agent/file-hint
   - agent/file-size-budget
@@ -115,3 +116,4 @@ specs:
   - protocol/nudelblase-object
   - protocol/nudelblase-endpoint
   - protocol/nudelblase-host
+  - protocol/nudelblase-assets

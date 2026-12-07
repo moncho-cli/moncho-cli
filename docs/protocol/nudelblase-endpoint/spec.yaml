@@ -40,6 +40,7 @@ tests:
       - "a batch is answered in the same length and order, with per-entry 204 markers"
       - "the endpoint answers a real POST over a socket, and 204 carries no body"
       - "the preflight is answered, so a browser holder can POST cross-origin"
+      - "the preflight reflects a holder header of its own, so the browser is not blocked"
       - "every reply a browser reads carries the CORS header, errors included"
       - "an unauthorized caller is refused with 401, and a forbidden one with 403"
       - "a GET to the exchange is refused, and the health route answers"

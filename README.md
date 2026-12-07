@@ -164,6 +164,7 @@ for the contract and [demos/README.md](demos/README.md) for a run-through.
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Forks, pull requests, the maintainer loop, the realm rule |
 | [PRIVACY.md](PRIVACY.md) | What is sent, what is stored, and where |
 | [LIABILITY.md](LIABILITY.md) | The warranty and responsibility position |
+| [NUDELBLASE.md](NUDELBLASE.md) | A quick guide to the nudelblase protocol, and moncho as a protocol agent |
 | [docs/README.md](docs/README.md) | The behavioural contract: one spec per capability |
 | [tests/README.md](tests/README.md) | The proof: one suite per capability |
 | [bench/README.md](bench/README.md) | The bench framework: measuring the agent on SWE-bench Lite, and the host it needs |

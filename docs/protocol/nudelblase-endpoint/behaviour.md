@@ -97,6 +97,15 @@ A web UI is the expected holder, so the endpoint answers the preflight and sends
 headers a browser needs (`utils/nudelblase/protocol.js#corsHeaders`). Only a holder that
 runs server-side escapes this.
 
+The preflight is **permissive**: the protocol's three headers are the floor, and the
+holder's own `Access-Control-Request-Headers` are reflected on top of them. That is what
+`noodles.md` §3 asks for — "send permissive CORS headers and rely on §9 for its actual
+access control" — and it is not a nicety. A fixed list does not merely refuse an unknown
+header: the browser blocks the request *before sending it*, so the holder sees a CORS
+failure with no status and the agent logs nothing, because nothing arrived. A board
+sending a header of its own (an `x-nudelblase-id`, say) is the case that made this
+concrete. The reflection grants no access by itself; the token is the access control.
+
 ## Listening is opt-in
 
 `listen()` returns `null` unless a port is asked for, so a session that never wanted an
