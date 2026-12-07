@@ -24,7 +24,7 @@ code:
   - path: utils/nudelblase/model.js
     symbols: [PROTOCOL_VERSION, PROTOCOL_CONFIG_KEYS, VIEW_CONFIG_KEYS, REPLY_RESERVED_KEYS, NODE_TYPE, MESSAGE_ROLES, PHASES, normalizeNudelblase, normalizeMessage, normalizeAsset, normalizeRequest, normalizeState, normalizeConfig, createNudelblase, nudelblaseId]
   - path: utils/nudelblase/protocol.js
-    symbols: [PROTOCOL_VERSION_STRING, SESSION_HEADER, MEDIA_TYPE, STATUS, CHANNELS, parseVersion, versionMajor, isCompatible, isBatch, corsHeaders]
+    symbols: [PROTOCOL_VERSION, PROTOCOL_VERSION_STRING, SESSION_HEADER, MEDIA_TYPE, STATUS, CHANNELS, parseVersion, versionMajor, isPreStable, isCompatible, isBatch, corsHeaders]
   - path: utils/nudelblase/exchange.js
     symbols: [REPLY_RESERVED_CONFIG_KEYS, mergeReply, replyIsEmpty, buildReply]
   - path: utils/nudelblase/validate.js
@@ -37,7 +37,9 @@ tests:
       - "a missing assets array reads as an empty one, so a lenient reader never fails"
       - "a message role outside the three-word vocabulary is mapped, never passed through"
       - "an asset keeps its protocol members and gathers its presentation members into view"
-      - "compatibility is decided on the major alone, and an unversioned document is accepted"
+      - "while the major is 0 compatibility is decided on major.minor, so a pre-1.0 minor bump breaks"
+      - "from 1.0.0 on compatibility is decided on the major alone"
+      - "an unversioned document is accepted and stamped, and an unreadable one is refused"
       - "parseVersion reads the three numbers and refuses anything else"
       - "a reply is a patch, and merging it appends only what the holder lacks"
       - "merging is idempotent: the same reply twice changes nothing the second time"

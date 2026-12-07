@@ -99,10 +99,23 @@ application's release number: a peer must be able to tell which protocol it is d
 with before it parses a single field, and an agent's own semver is not that fact
 (`utils/nudelblase/protocol.js#PROTOCOL_VERSION_STRING`).
 
-Compatibility is decided on the **major alone**
-(`utils/nudelblase/protocol.js#isCompatible`). A minor or patch bump is additive and
-ignorable, so only a major mismatch is a refusal. Two cases are deliberately not
-refusals:
+The protocol layer is **isolated from moncho**: `utils/nudelblase/protocol.js` imports
+nothing, so the protocol definition can be read, copied or reimplemented without dragging an
+application along with it. `utils/nudelblase/model.js` imports the version from there rather
+than declaring its own, so the document a peer sends and the rule that judges it cannot drift
+apart. The version tracks `noodles.md`'s own header, because that document is what a client
+implements against.
+
+Compatibility has **two regimes**, and which one applies is decided by the reference
+version (`utils/nudelblase/protocol.js#isCompatible`):
+
+- **while the major is `0`** — decided on `major.minor`, because a pre-1.0 minor bump MAY
+  break a peer: `0.1.0` and `0.2.0` are different protocols, and only a patch bump is
+  additive (`utils/nudelblase/protocol.js#isPreStable`);
+- **from `1.0.0` on** — decided on the **major alone**. A minor or patch bump is additive
+  and ignorable, so only a major mismatch is a refusal.
+
+Two cases are deliberately not refusals:
 
 - **no version at all** — accepted, because a peer that predates versioning stays usable;
   the caller stamps it on arrival;

@@ -38,9 +38,15 @@ The agent reaches the board through two tools (`app/mode-policy.js#NUDELBLASE_TO
   the board", so the agent never has to guess where to look. An empty board says **"none"**
   explicitly; a section simply left out reads as "not told", which is how an agent ends up
   going to look for itself.
-- **`attach_asset`** (`tools/attach_asset.js`) — attaches an asset the agent produced. An asset
-  is addressed by `uri` and whoever creates it serves it (`noodles.md` §5), so no bytes are
-  copied into the document: the agent publishes the file it wrote and the holder fetches it.
+  - **`attach_asset`** (`tools/attach_asset.js`) — attaches an asset the agent produced. An asset
+    is addressed by `uri` and whoever creates it serves it (`noodles.md` §5), so no bytes are
+    copied into the document: the agent publishes the file it wrote and the holder fetches it.
+
+  A project path is **published, not passed through**: the holder cannot read the agent's
+  working tree, so a bare `report/chart.svg` is a name nobody can fetch. The tool records where
+  the bytes live and hands the board the **route** that serves them (`/asset/<session>/<id>`,
+  `noodles.md` §5.1), which the endpoint answers with `GET`. A URL is passed through untouched,
+  because the agent is not the one serving it.
 
 Both are offered **only to a bubble** — `main.js` filters by the flag
 (`utils/nudelblase-context.js#BUBBLE_ENV`), because a terminal session has no board and a tool

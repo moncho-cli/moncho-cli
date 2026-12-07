@@ -1,16 +1,30 @@
-import { PROTOCOL_VERSION } from './model.js';
-
 /**
  * The protocol's own rules — version, compatibility, the channels and the HTTP binding
  * (`noodles.md` §4, §10).
  *
- * The version here is the **protocol's**, deliberately independent of any implementing
- * application's release number: a peer must be able to tell which protocol it is dealing
- * with before it parses a single field, and an agent's own semver is not that fact.
+ * This module is the **protocol's own layer**, and it is deliberately isolated from moncho:
+ * it imports nothing, so the protocol definition can be read, copied or reimplemented
+ * without dragging an application along with it. The version below is the **protocol's**,
+ * independent of any implementing application's release number: a peer must be able to tell
+ * which protocol it is dealing with before it parses a single field, and an agent's own
+ * semver is not that fact.
+ *
+ * `utils/nudelblase/model.js` imports this version rather than declaring its own, so the
+ * document a peer sends and the rule that judges it cannot drift apart.
  *
  * Pure: a string in, a verdict out.
  */
 
+/**
+ * The protocol version this build speaks (`noodles.md` §10).
+ *
+ * It tracks `noodles.md`'s own header, because that document is what a client implements
+ * against: a client reading `0.1.0` there must be handed `0.1.0` here, or the two disagree
+ * about which protocol is in force.
+ */
+export const PROTOCOL_VERSION = '0.1.0';
+
+/** The same version, under the name the protocol layer has always exported it by. */
 export const PROTOCOL_VERSION_STRING = PROTOCOL_VERSION;
 
 /** The `X-Nudelblase-Session` header, lower-cased as Node presents it (`noodles.md` §8). */
@@ -82,11 +96,29 @@ export function versionMajor(text) {
 }
 
 /**
+ * Is a version still on the **pre-stability** line — a `0.x` (`noodles.md` §10)?
+ *
+ * While the major is `0` the protocol is concept work, and the minor is the breaking axis:
+ * `0.1.0` and `0.2.0` are different protocols, not the same one with an extra field.
+ */
+export function isPreStable(text) {
+  return versionMajor(text) === 0;
+}
+
+/**
  * Is a document's version compatible with this peer's?
  *
- * Compatibility is decided on the **major alone** (`noodles.md` §10): a minor or patch
- * bump is additive and ignorable, so only a major mismatch is a refusal. Two cases are
- * deliberately not refusals:
+ * The rule has **two regimes**, and which one applies is decided by the reference version
+ * (`noodles.md` §10):
+ *
+ *  - **while the major is `0`** — compatibility is decided on `major.minor`. A pre-1.0
+ *    minor bump MAY break a peer, so `0.1.0` and `0.2.0` are not compatible and only a
+ *    patch bump is additive.
+ *  - **from `1.0.0` on** — compatibility is decided on the **major alone**. A minor or
+ *    patch bump is additive: a new optional field, another asset kind, an extra guarantee,
+ *    all ignorable by an older peer.
+ *
+ * Two cases are deliberately not refusals:
  *
  *  - **no version at all** — accepted, because a peer that predates versioning stays
  *    usable; the caller stamps it on arrival.
@@ -99,10 +131,16 @@ export function isCompatible(version, reference = PROTOCOL_VERSION_STRING) {
   if (version === undefined || version === null || String(version).trim() === '') {
     return { ok: true, code: 'UNVERSIONED', stamp: true };
   }
-  const mine = versionMajor(reference);
-  const theirs = versionMajor(version);
-  if (mine === null || theirs === null) return { ok: false, code: 'UNREADABLE_VERSION', stamp: false };
-  if (mine !== theirs) return { ok: false, code: 'MAJOR_MISMATCH', stamp: false };
+  const mine = parseVersion(reference);
+  const theirs = parseVersion(version);
+  if (!mine || !theirs) return { ok: false, code: 'UNREADABLE_VERSION', stamp: false };
+  if (mine.major !== theirs.major) return { ok: false, code: 'MAJOR_MISMATCH', stamp: false };
+
+  // Same major. While that major is `0` the minor is part of the identity, because a
+  // pre-1.0 minor bump is allowed to break a peer; from `1.0.0` the minor is additive.
+  if (mine.major === 0 && mine.minor !== theirs.minor) {
+    return { ok: false, code: 'MINOR_MISMATCH', stamp: false };
+  }
   return { ok: true, code: 'COMPATIBLE', stamp: false };
 }
 
@@ -147,7 +185,7 @@ export function corsHeaders(origin = '*', requested = '') {
   const allowed = [...new Set([...floor, ...asked])];
   return {
     'access-control-allow-origin': origin,
-    'access-control-allow-methods': 'POST, OPTIONS',
+    'access-control-allow-methods': 'POST, OPTIONS, GET',
     'access-control-allow-headers': allowed.join(', '),
     'access-control-max-age': '600',
   };

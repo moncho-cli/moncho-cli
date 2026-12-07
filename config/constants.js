@@ -724,11 +724,11 @@ export function secretWriteLevel() {
 /**
  * The default file size budget, in lines.
  *
- * The project chose 300 lines when it was small; 600 fits it now. The number is a
+ * The project chose 300 lines when it was small; 1000 fits it now. The number is a
  * **default**, not a constant: it is the fallback for a configuration that is absent
  * or unusable, and it is what the agent prompt says when nobody configured otherwise.
  */
-export const FILE_LINE_LIMIT_DEFAULT = 600;
+export const FILE_LINE_LIMIT_DEFAULT = 1000;
 /**
  * How many lines a file may hold before it must be split along its responsibilities.
  *
@@ -821,7 +821,7 @@ export const PROVIDER_RETRY_JITTER = toRatioOrZero(process.env.PROVIDER_RETRY_JI
  * **default**, not a limit on what the tool can do: `READ_MAX_LINES` configures it,
  * and `off` / `0` / `none` / `unlimited` remove it so the old behaviour is one
  * variable away. 2000 lines sits well above any file this project's own budget
- * allows (600 lines, ceiling 900), so a legitimate read is never capped and only the
+ * allows (1000 lines, ceiling 1500), so a legitimate read is never capped and only the
  * pathological one is.
  */
 export const READ_MAX_LINES_DEFAULT = 2000;

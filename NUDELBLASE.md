@@ -35,7 +35,7 @@ A nudelblase is a **JSON Canvas `group` node** — the geometry is borrowed from
 ```jsonc
 {
   "id": "nud_3f9a1c",           // identity: every merge keys on it
-  "version": "1.0.0",           // the PROTOCOL version, not an app's
+  "version": "0.1.0",           // the PROTOCOL version, not an app's
   "type": "group",              // JSON Canvas
   "x": -120, "y": 480, "width": 320, "height": 220, "label": "Chart room",
 
@@ -127,7 +127,7 @@ curl -s -X POST http://127.0.0.1:8090/ \
   -H 'X-Nudelblase-Session: board-7-nud_3f9a1c' \
   -d '{
     "id": "nud_3f9a1c",
-    "version": "1.0.0",
+    "version": "0.1.0",
     "type": "group",
     "conversation": { "messages": [
       { "id": "m1", "role": "user", "text": "list the files in this repo" }

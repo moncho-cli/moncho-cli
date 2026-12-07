@@ -1,7 +1,7 @@
 import { loadStoredSession } from './session-recorder.js';
 import { createNudelblaseEndpoint } from './nudelblase-endpoint.js';
 import { createBubbleRunner } from './bubble-runner.js';
-import { clearOutbox, readOutbox, writeBoard } from '../utils/nudelblase-store.js';
+import { clearOutbox, readAssetBytes, readOutbox, writeBoard } from '../utils/nudelblase-store.js';
 import { readActivity } from '../utils/nudelblase-activity.js';
 import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
 
@@ -90,6 +90,10 @@ export function createNudelblaseHost({
     readOutbox,
     clearOutbox,
     readActivity,
+
+    // The agent's byte route (`noodles.md` §5.1). `attach_asset` records where each published
+    // file lives; this reads it back when a `GET /asset/<session>/<id>` arrives.
+    serveAsset: (sessionId, assetId) => readAssetBytes(sessionId, assetId),
 
     // What the agent is doing, reported as `state.detail`
     // (`docs/protocol/nudelblase-activity`).

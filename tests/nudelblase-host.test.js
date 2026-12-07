@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createNudelblaseHost } from '../app/nudelblase-host.js';
+import { PROTOCOL_VERSION } from '../utils/nudelblase/protocol.js';
 
 /**
  * The nudelblase host: the endpoint bound to a **live** session.
@@ -39,7 +40,7 @@ function stored(chunks = []) {
 function node(id, messages = []) {
   return {
     id,
-    version: '1.0.0',
+    version: PROTOCOL_VERSION,
     type: 'group',
     x: 0,
     y: 0,

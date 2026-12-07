@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
+import { PROTOCOL_VERSION } from './protocol.js';
+
 /**
  * The nudelblase object — the shape half of the protocol (`noodles.md` §1).
  *
@@ -13,8 +15,15 @@ import { randomBytes } from 'node:crypto';
  * a value.
  */
 
-/** The protocol version this build speaks (`noodles.md` §10). */
-export const PROTOCOL_VERSION = '1.0.0';
+/**
+ * The protocol version this build speaks (`noodles.md` §10).
+ *
+ * Declared in the protocol layer (`utils/nudelblase/protocol.js`), which owns the
+ * protocol's own rules and imports nothing, and re-exported here so the shape module keeps
+ * the one import its callers already use. The document a peer sends and the rule that judges
+ * it therefore cannot drift apart.
+ */
+export { PROTOCOL_VERSION };
 
 /**
  * Config keys every implementation must honour (`noodles.md` §1.2).

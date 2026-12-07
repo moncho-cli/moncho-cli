@@ -15,7 +15,7 @@ summary: >
   and the outbox is emptied once delivered so a later poll can still answer 204.
 code:
   - path: utils/nudelblase-store.js
-    symbols: [BOARD_FILE, OUTBOX_FILE, boardPath, outboxPath, writeBoard, readBoard, readOutbox, appendAsset, clearOutbox]
+    symbols: [BOARD_FILE, OUTBOX_FILE, FILES_FILE, boardPath, outboxPath, filesPath, writeBoard, readBoard, readOutbox, appendAsset, clearOutbox, readAssetFiles, recordAssetFile, assetFile, readAssetBytes]
   - path: utils/nudelblase-brief.js
     symbols: [BRIEF_MARKER, MAX_BRIEF_CHARS, registerNudelblaseBrief, getNudelblaseBrief, clearNudelblaseBrief, formatNudelblaseBrief, nudelblaseBriefMessage]
   - path: tools/read_nudelblase.js
@@ -44,3 +44,7 @@ tests:
       - the store keeps the board inside the session folder, and refuses an id that could escape
       - the brief renders the assets, requests and state of the bubble, and says the board is not the project folder
       - the brief is bounded, so a huge board cannot spend the window
+      - a project path is published at the byte route, and the route serves the bytes
+      - attaching the same file twice replaces rather than duplicating
+      - a URL is passed through untouched, because the agent is not serving it
+      - the endpoint answers GET on the asset route with the bytes, over a real socket

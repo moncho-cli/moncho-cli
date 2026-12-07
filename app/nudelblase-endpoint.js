@@ -104,6 +104,22 @@ function sendNoContent(response) {
 }
 
 /**
+ * Write one asset's bytes, with the CORS headers a browser view needs (`noodles.md` §5.1).
+ *
+ * The `Content-Type` comes from the asset's `kind` when that kind is a media type, so a
+ * `<img src>` renders rather than downloads; anything else is served as an opaque download.
+ */
+function sendBytes(response, bytes, kind) {
+  const type = /^[a-z]+\/[\w.+-]+$/i.test(String(kind ?? '')) ? kind : 'application/octet-stream';
+  response.writeHead(STATUS.OK, {
+    'content-type': type,
+    'content-length': bytes.length,
+    ...corsHeaders(),
+  });
+  response.end(bytes);
+}
+
+/**
  * Build the endpoint.
  *
  * Every seam is injected, so the whole exchange is provable without a socket, a provider
@@ -133,6 +149,9 @@ export function createNudelblaseEndpoint({
   // What the agent is doing right now, for `state.detail` (`utils/nudelblase-activity`).
   // Injected so the exchange is provable without a filesystem, like the store above.
   readActivity = null,
+  // Where a published asset's bytes are, for the byte route (`noodles.md` §5.1). Injected so
+  // the route is provable without a filesystem, like the store above.
+  serveAsset = null,
 } = {}) {
   if (typeof loadSession !== 'function') {
     throw new TypeError('createNudelblaseEndpoint needs a loadSession(id) function.');
@@ -293,6 +312,34 @@ export function createNudelblaseEndpoint({
 
     if (request.method === 'GET' && url.pathname === '/health') {
       sendJson(response, STATUS.OK, { ok: true, protocol: 'nudelblase' });
+      return;
+    }
+
+    // The agent's byte route (`noodles.md` §5.1): `GET /asset/<session>/<id>` returns the
+    // bytes an asset's `uri` promises. Without it an asset the agent published is a name the
+    // holder can see and cannot fetch — the route is the other half of `attach_asset`.
+    //
+    // The session is in the path because the store is per-session, and the id is the asset's
+    // own: the route is what `attach_asset` puts in `uri`, so the two must agree exactly.
+    if (request.method === 'GET' && url.pathname.startsWith('/asset/')) {
+      const [, , sessionId, assetId] = url.pathname.split('/');
+      if (!sessionId || !assetId) {
+        sendJson(response, STATUS.NOT_FOUND, { error: 'NOT_FOUND' });
+        return;
+      }
+      let found = null;
+      try {
+        found = typeof serveAsset === 'function' ? serveAsset(sessionId, assetId) : null;
+      } catch (error) {
+        // A store that cannot be read is a missing asset, not a crash: the holder is told
+        // `404` and reports it unreachable (`noodles.md` §5), which is the honest answer.
+        log(`[Nudelblase] could not serve asset ${assetId}: ${error?.message ?? error}`);
+      }
+      if (!found?.bytes) {
+        sendJson(response, STATUS.NOT_FOUND, { error: 'NOT_FOUND' });
+        return;
+      }
+      sendBytes(response, found.bytes, found.kind);
       return;
     }
 

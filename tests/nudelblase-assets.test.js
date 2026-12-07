@@ -7,7 +7,7 @@ import { NUDELBLASE_TOOLS, refusalForMode, toolsForMode } from '../app/mode-poli
 import { registerSession, clearSession } from '../utils/host.js';
 import { createNudelblase } from '../utils/nudelblase/model.js';
 import {
-  appendAsset, boardPath, clearOutbox, outboxPath, readBoard, readOutbox, writeBoard,
+  appendAsset, boardPath, clearOutbox, outboxPath, readAssetBytes, readBoard, readOutbox, writeBoard,
 } from '../utils/nudelblase-store.js';
 
 /**
@@ -36,6 +36,7 @@ const endpoint = () => createNudelblaseEndpoint({
   writeBoard: (id, object) => writeBoard(id, object, { dir: DIR }),
   readOutbox: (id) => readOutbox(id, { dir: DIR }),
   clearOutbox: (id) => clearOutbox(id, { dir: DIR }),
+  serveAsset: (sessionId, assetId) => readAssetBytes(sessionId, assetId, { dir: DIR }),
 });
 
 test.before(() => {
@@ -111,7 +112,73 @@ test('attach_asset appends to the outbox and the endpoint delivers it on the nex
   const reply = endpoint().answerOne(board({ assets: [] }), null);
   assert.equal(reply.status, 200);
   assert.equal(reply.body.assets.length, 1, 'the holder is handed the asset');
-  assert.equal(reply.body.assets[0].uri, 'report/chart.svg');
+  assert.match(reply.body.assets[0].uri, /^\/asset\//, 'the holder is handed a route it can fetch');
+});
+
+test('a project path is published at the byte route, and the route serves the bytes', async () => {
+  clearOutbox(ID, { dir: DIR });
+  const { execute } = await import('../tools/attach_asset.js');
+  fs.mkdirSync(`${DIR}/work`, { recursive: true });
+  fs.writeFileSync(`${DIR}/work/chart.svg`, '<svg/>');
+
+  // The holder cannot read the agent's tree, so the uri it is handed must be a route.
+  const attached = JSON.parse(await execute({ uri: `${DIR}/work/chart.svg`, kind: 'image/svg+xml' }));
+  assert.equal(attached.status, 'success');
+  assert.match(attached.asset.uri, /^\/asset\//, 'the uri is the agent route, not a project path');
+
+  // ...and that route really serves the bytes, which is what makes the asset reachable.
+  const [, , sessionId, assetId] = attached.asset.uri.split('/');
+  const served = readAssetBytes(sessionId, assetId, { dir: DIR });
+  assert.ok(served, 'the route resolves');
+  assert.equal(served.bytes.toString('utf-8'), '<svg/>');
+  assert.equal(served.kind, 'image/svg+xml');
+});
+
+test('attaching the same file twice replaces rather than duplicating', async () => {
+  clearOutbox(ID, { dir: DIR });
+  const { execute } = await import('../tools/attach_asset.js');
+  fs.mkdirSync(`${DIR}/work`, { recursive: true });
+  fs.writeFileSync(`${DIR}/work/twice.svg`, '<svg/>');
+
+  const first = JSON.parse(await execute({ uri: `${DIR}/work/twice.svg` }));
+  const second = JSON.parse(await execute({ uri: `${DIR}/work/twice.svg` }));
+  assert.equal(first.asset.id, second.asset.id, 'the id is derived from the path, so it is stable');
+  assert.equal(readOutbox(ID, { dir: DIR }).assets.length, 1, 'so the board holds one asset');
+});
+
+test('a URL is passed through untouched, because the agent is not serving it', async () => {
+  clearOutbox(ID, { dir: DIR });
+  const { execute } = await import('../tools/attach_asset.js');
+
+  const attached = JSON.parse(await execute({ uri: 'https://example.test/a.svg' }));
+  assert.equal(attached.asset.uri, 'https://example.test/a.svg');
+});
+
+test('the endpoint answers GET on the asset route with the bytes, over a real socket', async () => {
+  // The unit tests above call the store directly. This one goes through the socket, because
+  // the failure it exists for was a browser that could see the asset and not fetch it.
+  clearOutbox(ID, { dir: DIR });
+  const { execute } = await import('../tools/attach_asset.js');
+  fs.mkdirSync(`${DIR}/work`, { recursive: true });
+  fs.writeFileSync(`${DIR}/work/served.svg`, '<svg>served</svg>');
+
+  const attached = JSON.parse(await execute({ uri: `${DIR}/work/served.svg`, kind: 'image/svg+xml' }));
+  const server = endpoint().listen({ port: 0 });
+  await new Promise((resolve) => server.once('listening', resolve));
+  try {
+    const { port } = server.address();
+    const response = await fetch(`http://127.0.0.1:${port}${attached.asset.uri}`);
+    assert.equal(response.status, 200, 'the route serves the asset');
+    assert.equal(response.headers.get('content-type'), 'image/svg+xml');
+    assert.equal(await response.text(), '<svg>served</svg>');
+    assert.equal(response.headers.get('access-control-allow-origin'), '*', 'a browser may read it');
+
+    // A route that names nothing is a 404, which is what the holder reports as unreachable.
+    const missing = await fetch(`http://127.0.0.1:${port}/asset/${ID}/nope`);
+    assert.equal(missing.status, 404);
+  } finally {
+    server.close();
+  }
 });
 
 test('an asset is keyed by id, so producing it twice replaces rather than duplicates', () => {

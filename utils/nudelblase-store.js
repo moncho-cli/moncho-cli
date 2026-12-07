@@ -33,6 +33,19 @@ export const BOARD_FILE = 'nudelblase.json';
 /** What the agent produced for the board. */
 export const OUTBOX_FILE = 'nudelblase-out.json';
 
+/**
+ * Where each published asset's bytes actually live.
+ *
+ * The protocol carries a **route** (`/asset/<session>/<id>`, `noodles.md` §5.1), never a
+ * filesystem path: a path is meaningless to the holder and leaks the agent's tree. So the route
+ * is in the document and the path is here, in a sidecar the endpoint reads when a `GET` arrives.
+ *
+ * It is deliberately **not** cleared with the outbox. The outbox is delivery bookkeeping —
+ * emptied once the holder has the asset — while the bytes must stay reachable for as long as a
+ * reader may still fetch them (§5.3).
+ */
+export const FILES_FILE = 'nudelblase-files.json';
+
 /** Project-relative path of the inbound board. */
 export function boardPath(id, { dir = SESSION_DIR } = {}) {
   return `${String(dir).replace(/\/+$/, '')}/${safeName(id)}/${BOARD_FILE}`;
@@ -137,4 +150,66 @@ export function appendAsset(id, asset, { dir = SESSION_DIR } = {}) {
 /** Forget the outbox, so a later turn does not re-deliver assets the holder already has. */
 export function clearOutbox(id, { dir = SESSION_DIR } = {}) {
   writeOutbox(id, { assets: [] }, { dir });
+}
+
+/** Project-relative path of the asset-file map. */
+export function filesPath(id, { dir = SESSION_DIR } = {}) {
+  return `${String(dir).replace(/\/+$/, '')}/${safeName(id)}/${FILES_FILE}`;
+}
+
+/** The `id -> {path, kind}` map, or `{}` when nothing has been published. */
+export function readAssetFiles(id, { dir = SESSION_DIR } = {}) {
+  const stored = readJson(filesPath(id, { dir }));
+  const files = stored?.files;
+  return files && typeof files === 'object' && !Array.isArray(files) ? files : {};
+}
+
+/**
+ * Record where one published asset's bytes live.
+ *
+ * @param {string} id the session
+ * @param {string} assetId the asset the route names
+ * @param {{path: string, kind?: string}} entry the project-relative path and its kind
+ * @returns {object} the whole map
+ */
+export function recordAssetFile(id, assetId, entry, { dir = SESSION_DIR } = {}) {
+  const files = { ...readAssetFiles(id, { dir }) };
+  const path = String(entry?.path ?? '').trim();
+  if (!path) throw new Error('An asset file needs a path.');
+  files[String(assetId)] = { path, ...(entry?.kind ? { kind: String(entry.kind) } : {}) };
+  writeFileVerified(filesPath(id, { dir }), `${JSON.stringify({ files }, null, 2)}\n`);
+  return files;
+}
+
+/**
+ * Where one published asset's bytes are, or `null` when the route names nothing.
+ *
+ * @returns {{path: string, kind?: string}|null}
+ */
+export function assetFile(id, assetId, { dir = SESSION_DIR } = {}) {
+  const entry = readAssetFiles(id, { dir })[String(assetId)];
+  return entry && typeof entry.path === 'string' ? entry : null;
+}
+
+/**
+ * The bytes one published asset's route promises, or `null` when there are none.
+ *
+ * This is the other half of `attach_asset`: the tool records where the file it wrote lives,
+ * and the endpoint reads it back here when a `GET /asset/<session>/<id>` arrives
+ * (`noodles.md` §5.1). The path is resolved through the project sandbox, so a recorded path
+ * that tried to escape the tree is refused rather than served.
+ *
+ * @returns {{bytes: Buffer, kind?: string}|null}
+ */
+export function readAssetBytes(id, assetId, { dir = SESSION_DIR } = {}) {
+  const entry = assetFile(id, assetId, { dir });
+  if (!entry) return null;
+  try {
+    const absolute = resolveProjectPath(entry.path);
+    if (!fs.existsSync(absolute)) return null;
+    return { bytes: fs.readFileSync(absolute), ...(entry.kind ? { kind: entry.kind } : {}) };
+  } catch {
+    // An unreadable or unsafe path is a missing asset, never a served one.
+    return null;
+  }
 }

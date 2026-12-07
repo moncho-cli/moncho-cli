@@ -102,15 +102,32 @@ test('an asset keeps its protocol members and gathers its presentation members i
   assert.deepEqual(asset.view, { angle: 0, distance: 210 });
 });
 
-test('compatibility is decided on the major alone, and an unversioned document is accepted', () => {
-  assert.equal(isCompatible('1.0.0').ok, true);
-  assert.equal(isCompatible('1.9.4').ok, true);
-  assert.equal(isCompatible('2.0.0').ok, false);
-  assert.equal(isCompatible('2.0.0').code, 'MAJOR_MISMATCH');
+test('while the major is 0 compatibility is decided on major.minor, so a pre-1.0 minor bump breaks', () => {
+  // The protocol is concept work, so the minor is the breaking axis (`noodles.md` §10).
+  assert.equal(isCompatible('0.1.0').ok, true, 'the version this build speaks');
+  assert.equal(isCompatible('0.1.9').ok, true, 'a patch bump is additive');
+  assert.equal(isCompatible('0.2.0').ok, false, 'a minor bump may break a peer');
+  assert.equal(isCompatible('0.2.0').code, 'MINOR_MISMATCH');
+  assert.equal(isCompatible('1.0.0').ok, false, 'a different major is a different protocol');
+  assert.equal(isCompatible('1.0.0').code, 'MAJOR_MISMATCH');
+});
+
+test('from 1.0.0 on compatibility is decided on the major alone', () => {
+  // Once stable, a minor or patch bump is additive and an older peer ignores it.
+  assert.equal(isCompatible('1.0.0', '1.0.0').ok, true);
+  assert.equal(isCompatible('1.9.4', '1.0.0').ok, true, 'a minor bump is additive past 1.0');
+  assert.equal(isCompatible('2.0.0', '1.0.0').ok, false);
+  assert.equal(isCompatible('2.0.0', '1.0.0').code, 'MAJOR_MISMATCH');
+});
+
+test('an unversioned document is accepted and stamped, and an unreadable one is refused', () => {
   assert.equal(isCompatible(undefined).ok, true);
   assert.equal(isCompatible(undefined).stamp, true);
+  assert.equal(isCompatible(null).stamp, true);
+  assert.equal(isCompatible('  ').stamp, true);
   assert.equal(isCompatible('v2').ok, false);
   assert.equal(isCompatible('v2').code, 'UNREADABLE_VERSION');
+  assert.equal(isCompatible('v2').stamp, false);
 });
 
 test('parseVersion reads the three numbers and refuses anything else', () => {

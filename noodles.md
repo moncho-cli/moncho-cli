@@ -1,7 +1,8 @@
 # The nudelblase protocol
 
-**Version:** `1.0.0`
-**Status:** normative specification (draft for exchange).
+**Version:** `0.1.0`
+**Status:** pre-1.0 concept work. Normative for the exchange it describes, but **anything may
+change**: while the major is `0`, a minor bump may break a peer (§10).
 **Audience:** anyone implementing a **peer** — an agent that answers, or a holder that
 owns the board and draws it.
 
@@ -23,11 +24,10 @@ are to be interpreted as described in RFC 2119.
 This document is the normative source. Where this document and any implementation
 disagree, this document wins and the implementation has a bug. §14 is a checklist a
 collaborator can use to verify an implementation without reading the whole document.
-**Reading paths.** To write an **agent**, read §1, §2, §3, §4, §5, §6, §8, §9, §10, §11,
-§12, §13 and §14. To write a **holder**, read §1, §2, §3, §4, §5, §6, §7, §8, §9, §10,
-§11, §12, §13 and §14. Both roles are specified here because a peer that can do one can
-usually be made to do the other, and because a holder author has to know what an agent
-is allowed to assume.
+**Reading paths.** To write an **agent**, read §1–§6 and §8–§14. To write a **holder**, read
+§1–§14 — the only section an agent author can skip is §7, because only a holder creates a
+branch. Both roles are specified here because a peer that can do one can usually be made to do
+the other, and because a holder author has to know what an agent is allowed to assume.
 
 ---
 
@@ -39,7 +39,7 @@ A nudelblase is a **JSON Canvas `group` node** extended with four protocol membe
 ```jsonc
 {
   "id": "nud_3f9a1c",
-  "version": "1.0.0",           // the PROTOCOL version — see §10
+  "version": "0.1.0",           // the PROTOCOL version — see §10
 
   "type": "group",              // JSON Canvas — see §1.1
   "x": -120, "y": 480,          // JSON Canvas
@@ -380,6 +380,10 @@ inline its bytes publishes them at a byte route and names them by digest instead
   unrecognised `kind`.
 - **A consumer resolves the URI as given.** A relative URI is resolved against the
   serving peer's origin — the peer named by `source`, not the peer doing the reading.
+  The **origin** is the scheme, host and port of the serving peer's endpoint, with any
+  path stripped: for an agent at `https://agent.example/nudelblase` it is
+  `https://agent.example`. A relative URI MUST begin with `/`, so it is resolved from
+  the origin and never appended to the endpoint's own path.
 - **`blob:` URIs are not valid assets.** They are scoped to the document that created
   them, so no other peer can fetch one. A peer that holds local bytes MUST publish them
   at a real URI.
@@ -397,9 +401,18 @@ protocol therefore fixes the shape of the route that keeps the promise, in **bot
 directions**, because a board and an agent each serve what the other cannot reach.
 
 **The agent's asset route.** An agent that creates an asset publishes it at a URI under its
-own origin — `https://agent.example/asset/a1`, or a path relative to `agentUri`. A `GET` on
-that URI returns the bytes with a `Content-Type` matching the asset's `kind`. The agent MAY
-require the credential of §9.
+own origin, and `GET /asset/:id` is the shape this document assumes. A `GET` on that URI
+returns the bytes with a `Content-Type` matching the asset's `kind`. The agent MAY require the
+credential of §9.
+
+- An agent SHOULD publish the **root-relative** form — `uri: "/asset/a1"` — rather than an
+  absolute URL. An agent behind a proxy, in a container or on a dynamic port does not know its
+own public origin; the peer polling it already knows it from `config.agentUri`, and resolves
+  the path against that. An absolute URL is still valid when the agent does know its origin.
+- **A project-relative path is not an asset URI.** `uri: "report/chart.svg"` names a file in
+  the agent's own working tree, which no reader can fetch — it is not under the agent's origin
+  and the agent serves no route for it. An agent that produced a file MUST publish it at its
+  asset route and name that route.
 
 **The holder's content route.** Symmetric, and the reason §5 needs no special case: a holder
 that creates an asset publishes it at a URI under *its* own origin. A board serving
@@ -462,6 +475,21 @@ them by digest instead.
   server. A peer that masks MUST serve the bytes for as long as a reader may still need them,
   which for a short-lived process means the durable side serves what the transient side made.
 
+**A digest is a name, not a locator.** `sha256:9f2c…` says *which* bytes, never *where* they
+are. A reader resolves it against the peer that serves the asset — the peer named by `source`
+(§5), reached at its byte route (§5.1). A reader that already holds those bytes under that
+digest fetches nothing; that is the cache key doing its work.
+
+The two directions are **not symmetric**, and the asymmetry is the reason §6 exists:
+
+| Reader | Serves it | How the bytes arrive |
+| --- | --- | --- |
+| the holder | the agent, whose origin is `config.agentUri` | resolves against that origin and `GET`s it (§5.1) |
+| the agent | the holder, which has no address the agent knows | asks with a `fetch` request (§6.1) |
+
+A reader that cannot resolve the serving peer MUST ask for the bytes rather than report the
+asset unreachable — the bytes exist, and the peer that holds them is the one being polled.
+
 Masking is what makes §5.2's credential a **gate** rather than decoration. Unmasked, every
 asset is always revealed and there is nothing to protect; masked, the digest is public and
 the bytes are gated, and the reveal is an ordinary `GET` on the byte route — no directive,
@@ -516,13 +544,13 @@ them out of band.
 | `kind` | `fetch` \| `branch` | REQUIRED. |
 | `why` | string | SHOULD. Prose a person can read. |
 | `state` | `requested` \| `fulfilled` \| `refused` \| `unreachable` | REQUIRED. |
-| `uri` | string | REQUIRED for `kind: "fetch"`. |
+| `uri` | string | REQUIRED for `kind: "fetch"`. A `sha256:` uri names bytes the holder already holds (§6.1). |
 | `detail` | string | OPTIONAL. Why a request was refused or unreachable. |
 | `uploadUri` | string | OPTIONAL. Where to POST the bytes, for `kind: "fetch"` (§6.1). |
 
 | `kind` | What the holder does |
 | --- | --- |
-| `fetch` | Retrieve the bytes at `uri` and make them available to the agent — by adding an asset, or by POSTing them to the agent's own asset endpoint. |
+| `fetch` | Make the bytes at `uri` available to the agent — by adding an asset, or by POSTing them to the agent's own asset endpoint. A `sha256:` uri means the holder publishes bytes it already holds (§6.1). |
 | `branch` | Create a child nudelblase (§7) and let the orchestration continue there. |
 
 - The agent issues a request as `requested`; the holder moves it on, and the agent sees
@@ -538,13 +566,39 @@ push, no callback address.
 
 ### 6.1 Fulfilling a `fetch`
 
-A `fetch` request names bytes the agent needs and the holder can reach. The holder fulfils it
-one of two ways, and **the agent MUST accept either**:
+A `fetch` request names bytes the agent needs. There are two cases, and the holder MUST tell
+them apart by the `uri`'s scheme:
+
+- **A digest uri** (`sha256:…`) names bytes the **holder already holds** (§5.3). Nothing is
+  fetched from a third party: the holder publishes the bytes it has at its own content route
+  (§5.1) and adds an asset for them. If the holder does not hold those bytes, it answers
+  `unreachable` with a `detail`.
+- **Any other uri** names bytes the holder must **retrieve**. It fulfils the request one of
+  two ways, and **the agent MUST accept either**:
 
 | Method | What the holder does | When |
 | --- | --- | --- |
 | **Add an asset** | Fetches the bytes, serves them at its own content route (§5.1), and adds an asset with `source: "holder"` to the object it next sends. | Always available. The default, and the one that needs no route on the agent. |
 | **POST to the agent** | `POST`s the bytes to the `uploadUri` the request carries. | Large content, or content the agent must have on disk before its next turn. |
+
+**A digest `fetch` adds an asset; it never rewrites one.** The masked asset keeps its
+`sha256:` uri and its `sha256` member (§5.3), and the bytes arrive as a **second** asset at a
+real byte route. The agent pairs them by the digest:
+
+```jsonc
+// the agent asks, naming the digest it cannot resolve
+{ "requests": [ { "id": "r1", "kind": "fetch", "uri": "sha256:9f2c…",
+                  "why": "the capability definition", "state": "requested" } ] }
+
+// the holder answers on the next poll: the declaration is untouched, the bytes are new
+"assets": [
+  { "id": "c1", "kind": "capability", "uri": "sha256:9f2c…", "sha256": "9f2c…", "source": "holder" },
+  { "id": "c2", "kind": "capability", "uri": "https://board.example/content/c2",
+    "sha256": "9f2c…", "bytes": 8123, "source": "holder" } ]
+```
+
+A holder that rewrites `c1`'s uri to the fetched bytes has broken §5.3: the payload then
+travels on every poll and is POSTed to the agent, which is what masking exists to prevent.
 
 - The agent MAY carry `uploadUri` on a `fetch` request, naming where the holder may POST the
   bytes. An agent that never wants a direct POST simply omits it, and the holder falls back
@@ -626,10 +680,15 @@ peer knows which protocol it is dealing with before it parses a single field.
 
 - The version is the **protocol's own**, independent of any implementing application. An
   agent's own release number is not a protocol version and MUST NOT be sent as one.
-- The current version is `1.0.0`.
-- **Compatibility is decided on the major alone.** A minor or patch bump is additive: a
-  new optional field, another asset kind, an extra guarantee — all ignorable by an older
-  peer. Only a major mismatch is a refusal.
+- The current version is `0.1.0`. **This is concept work**: the document is normative for the
+  exchange it describes, but nothing is frozen until `1.0.0`.
+- **While the major is `0`, compatibility is decided on `major.minor`.** A pre-1.0 minor bump
+  MAY break a peer, so `0.1.0` and `0.2.0` are not compatible, and only a patch bump is
+  additive. This is the ordinary pre-1.0 convention, and it is the one exception to the rule
+  below.
+- **From `1.0.0` on, compatibility is decided on the major alone.** A minor or patch bump is
+  additive: a new optional field, another asset kind, an extra guarantee — all ignorable by an
+  older peer. Only a major mismatch is a refusal.
 - An **unreadable** version MUST be refused rather than guessed at.
 - A document with **no** `version` MUST be accepted and stamped on arrival, so a peer
   that predates versioning stays usable instead of becoming unreadable.
@@ -643,22 +702,23 @@ peer knows which protocol it is dealing with before it parses a single field.
 The protocol ships its own suite, so "any agent can implement this" is checkable rather
 than aspirational.
 
-- `validateNudelblase` — a whole object, including the version check.
-- `validateReply` — an agent's answer, **before** sending it.
-- `validateAssets`, `validateOneMessage`, `validateRequests` — the pieces, for checking
-  one thing.
-- `assertValid` / `describeResult` — throwing and printing forms.
+A conforming implementation MUST expose a **validator** that takes a whole object (including
+the version check) or a reply, and returns issues each carrying a `path` (`assets[2].uri`) and
+a `severity`:
 
-Issues carry a `path` (`assets[2].uri`) and a `severity`: **error** fails the document,
-**warning** reports something suspicious — a duplicate `id`, a `blob:` URI, a `kind` that
-contradicts the URI — without refusing it.
+- **error** fails the document — a missing id, an unknown role, a wrong node type, a major
+  mismatch, a reserved key in a reply;
+- **warning** reports something suspicious without refusing it — a duplicate id, a `blob:` URI,
+  a `localhost` URI, a `kind` that contradicts the URI, a non-protocol config key, a large
+  inline `data:` URI, a `sha256:` URI that disagrees with `sha256`.
 
-**Validation is the agent's job.** The holder merges leniently, so calling `validateReply`
-before answering is the only place a defect becomes visible before it reaches a board.
+Two implementations MUST report the same defect with the same `path` and `severity`, so a
+defect is diagnosable across peers. The reference implementation's names are
+`validateNudelblase` / `validateReply` (`utils/nudelblase/validate.js`); the names are not
+normative, the behaviour is.
 
-A conforming implementation MUST expose an equivalent of `validateNudelblase` and
-`validateReply`, and SHOULD expose the same severities and `path` strings, so that two
-implementations report the same defect the same way.
+**Validation is the agent's job.** The holder merges leniently, so validating a reply before
+sending it is the only place a defect becomes visible before it reaches a board.
 
 ---
 
@@ -778,11 +838,15 @@ one without reading the rest of this document.
 - [ ] `blob:` URIs are never used (§5).
 - [ ] An unfetchable asset is reported unreachable, never rendered as present (§5).
 - [ ] A byte route serves the bytes the `uri` promises, in both directions (§5.1).
+- [ ] An asset uri is root-relative (`/asset/a1`) or absolute, never a project path, and a
+  relative one resolves from the peer's origin with its path stripped (§5.1).
 - [ ] A credential in a URL is short-lived and single-asset, never the long-lived token (§5.2).
 - [ ] A `sha256:` URI carries the digest of the bytes it names, and a peer that cannot
   verify it reports the asset unreachable (§5.3).
 - [ ] A masked asset is published at a byte route, and the bytes are never written back
   into the document (§5.3).
+- [ ] A digest is resolved against the peer named by `source`, and a reader that cannot
+  resolve it asks with a `fetch` rather than reporting it unreachable (§5.3).
 - [ ] A `capability` asset is digest-addressed, and its definition is credential-gated (§5.4).
 - [ ] A capability's presence is not treated as permission to invoke it (§5.4).
 
@@ -792,6 +856,8 @@ one without reading the rest of this document.
 - [ ] A request is not re-issued once it is answered in the incoming object (§6).
 - [ ] A holder that cannot fulfil a request says so with a `detail` (§6).
 - [ ] A `fetch` is fulfilled by adding an asset or by POSTing to `uploadUri`, and the agent accepts either (§6.1).
+- [ ] A `fetch` naming a `sha256:` uri publishes bytes the holder already holds, and adds a
+  second asset rather than rewriting the masked one (§6.1).
 - [ ] A body POSTed to an upload route is bytes, never a message, and starts no turn (§6.1).
 
 **Branching**
@@ -803,7 +869,8 @@ one without reading the rest of this document.
 
 **Versioning and validation**
 
-- [ ] A major mismatch is refused; an absent version is stamped (§10).
+- [ ] A version mismatch is refused — `major.minor` while the major is `0` — and an absent
+  version is stamped (§10).
 - [ ] `validateReply` runs before an agent answers (§11).
 - [ ] Issues carry a `path` and a `severity` (§11).
 
@@ -850,49 +917,6 @@ These are known holes, listed so a reader is not misled into thinking they are s
 
 ## 17. Why the shape is this shape
 
-Not a pitch — the decisions a reader will otherwise assume are accidents.
-
-**Pull, not push.** The holder POSTs the whole object and receives a patch (§3). A stream would
-be lower latency, and streaming is what the agent-UI protocols of this era chose — AG-UI over
-SSE, Microsoft's Agent Host Protocol over JSON-RPC subscriptions. The two differ in what
-survives a drop: a stream evaporates, so resuming one means keeping a log and handing it back —
-a document, arrived at the hard way. A document needs no such machinery. So the exchange
-survives a proxy, a restart and a dropped connection with no replay log and no store, and a
-repeated reply is a no-op **by construction** (§3.3), so `204` is reachable and an idle agent
-costs nothing. The cost is latency, paid deliberately.
-
-**The conversation is the document.** There is no private agent state: what the agent knows
-is what the object says. An opaque-task model shows a peer tasks and artifacts but not the
-reasoning, which lives in a session the peer cannot read. Keeping the reasoning in the object
-makes the bubble auditable and portable, and lets a peer decide what to say by inspecting what
-it was handed (§3.3), with no server-side session to keep in sync.
-
-**Identity is content.** A message id is derived from the chunk's own role and text, and an
-asset's digest is its version (§5.3). Merging is then idempotent for free, and change
-detection needs no `version`, `etag` or `modified` member. The rule is one rule, applied in
-two places.
-
-**Geometry is borrowed, semantics are not.** The node's position and size are JSON Canvas's
-(§1.1), so a canvas tool can draw a board. JSON Canvas has no conversation, no agent and no
-state, so everything here is additive on top of it. The converse holds too: a spatial canvas of
-agent contexts is today assembled by hand — tldraw computer, ComfyUI, Miro — and this document
-makes it a shape a protocol can carry.
-
-**The board federates; the bubble does not.** `config.agentUri` is **per node** (§1.2), so a
-board of ten bubbles may point at ten agents on ten networks, and no peer has to know about
-the others. Routing is the holder's, not the protocol's. The many-to-many surface is the
-board; the bubble stays a single addressable context, which is what keeps one bubble's
-failure, credential or network from being another's problem.
-
-**The nearest neighbour.** Microsoft's Agent Host Protocol is the closest work to this
-document: an open, agent-agnostic protocol between a host and its clients, with URI-addressed
-channels — including a canvas channel whose resources carry a **content URI**, a missing one
-meaning the source is unavailable. That is §5's shape, reached independently, and worth naming
-because a reader will ask. It answers the transport question differently — **push**, JSON-RPC
-subscriptions, immutable state, pure reducers — where this is pull, so the properties above
-follow from the document rather than from a connection. Its canvas channel is also marked
-**experimental**: a peer cannot yet treat it as a context boundary it can rely on.
-
-**What this shape does not do.** One agent per bubble. Capability declaration is by asset
-(§5.4), not by an agent card, so discovery is a read rather than a negotiation. No permission
-model beyond §5.2's credential. Agent-to-agent traffic has no channel of its own yet (§16).
+The rationale — why pull rather than push, why the conversation is the document, why identity
+is content, and how this compares to the nearest neighbouring protocol — is in
+[`RATIONALE.md`](./RATIONALE.md). Nothing there is normative.
