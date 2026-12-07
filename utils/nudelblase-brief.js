@@ -71,18 +71,20 @@ function assetLine(asset = {}) {
   return `- ${parts.join(' · ')}`;
 }
 
-/** One line per request: what was asked for and where it stands. */
-function requestLine(request = {}) {
-  const parts = [
-    String(request.id ?? '?'),
-    String(request.kind ?? 'fetch'),
-    String(request.state ?? 'requested'),
-    request.uri ? `uri: ${request.uri}` : null,
-    request.uploadUri ? `upload: ${request.uploadUri}` : null,
-    request.detail ? `(${request.detail})` : null,
-  ].filter(Boolean);
-  return `- ${parts.join(' · ')}`;
-}
+  /** One line per query: what was asked for and where it stands. */
+  function queryLine(query = {}) {
+    const parts = [
+      String(query.id ?? '?'),
+      String(query.kind ?? 'fetch'),
+      String(query.state ?? 'requested'),
+      query.uri ? `uri: ${query.uri}` : null,
+      query.pattern ? `pattern: ${query.pattern}` : null,
+      query.deliver ? `deliver: ${query.deliver}` : null,
+      query.uploadUri ? `upload: ${query.uploadUri}` : null,
+      query.detail ? `(${query.detail})` : null,
+    ].filter(Boolean);
+    return `- ${parts.join(' · ')}`;
+  }
 
 /**
  * Render the board, or the empty string when there is nothing to describe.
@@ -103,7 +105,7 @@ export function formatNudelblaseBrief(object, { maxChars = MAX_BRIEF_CHARS } = {
   if (!id) return '';
 
   const assets = Array.isArray(object.assets) ? object.assets : [];
-  const requests = Array.isArray(object.requests) ? object.requests : [];
+  const query = Array.isArray(object.query) ? object.query : [];
   const phase = object.state?.phase ? String(object.state.phase) : 'unknown';
 
   const lines = [
@@ -111,15 +113,25 @@ export function formatNudelblaseBrief(object, { maxChars = MAX_BRIEF_CHARS } = {
       + ' is **not** the project folder: its assets are the files that hang off it, and they'
       + ' are not on disk here. Never go looking for them in the working tree.',
     '',
+    // The one rule about *reaching* the holder. An asset's `uri` looks fetchable and is not:
+    // it is the holder's own route, and an agent that tries `web_fetch` on it gets a network
+    // error that teaches it nothing. The query channel is the only door, and saying so here
+    // costs one line instead of a wasted turn.
+    'To get an asset\'s bytes, ask for them with `query_holder` (kind "fetch", the asset\'s'
+      + ' `uri`). The `uri` is the **holder\'s** route, not yours: never fetch it yourself with'
+      + ' `web_fetch`, `run_bash` or anything else — that is not part of the protocol, and it'
+      + ' will fail. The answer comes back as a file in your session folder with a note saying'
+      + ' where; read it with `read_file`.',
+    '',
     assets.length
       ? `Its assets (${assets.length}) — read these; never create what is already here:`
       : 'Its assets: **none**. The board has no assets yet, so do not go looking for any.',
     ...assets.map(assetLine),
     '',
-    requests.length
-      ? `Its requests (${requests.length}) — what the board owes you:`
-      : 'Its requests: none.',
-    ...requests.map(requestLine),
+    query.length
+      ? `Its queries (${query.length}) — what the board owes you:`
+      : 'Its queries: none.',
+    ...query.map(queryLine),
     '',
     `Its state: ${phase}${object.state?.detail ? ` — ${object.state.detail}` : ''}`,
   ];

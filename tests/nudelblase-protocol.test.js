@@ -7,7 +7,7 @@ import {
   REPLY_RESERVED_KEYS,
   createNudelblase,
   normalizeNudelblase,
-  normalizeRequest,
+  normalizeQuery,
 } from '../utils/nudelblase/model.js';
 import { isCompatible, parseVersion, versionMajor } from '../utils/nudelblase/protocol.js';
 import { mergeReply, replyIsEmpty } from '../utils/nudelblase/exchange.js';
@@ -15,7 +15,7 @@ import {
   validateAssets,
   validateNudelblase,
   validateReply,
-  validateRequests,
+  validateQueries,
 } from '../utils/nudelblase/validate.js';
 
 /**
@@ -33,7 +33,7 @@ test('a fetch request keeps the upload route it names, so the holder can fulfil 
   // `noodles.md` §6.1: a `fetch` is fulfilled either by the holder adding an asset or by
   // POSTing the bytes to the `uploadUri` the request carries. A normaliser that dropped the
   // member would leave the holder with a route it was told about and cannot see.
-  const request = normalizeRequest({
+  const query = normalizeQuery({
     id: 'r1',
     kind: 'fetch',
     uri: 'remote://board.example/photo.png',
@@ -42,16 +42,16 @@ test('a fetch request keeps the upload route it names, so the holder can fulfil 
     state: 'requested',
   });
 
-  assert.equal(request.uploadUri, 'https://agent.example/asset/nud_test/r1');
-  assert.equal(request.uri, 'remote://board.example/photo.png');
+  assert.equal(query.uploadUri, 'https://agent.example/asset/nud_test/r1');
+  assert.equal(query.uri, 'remote://board.example/photo.png');
   // Absent is absent: a request that names no route is not given an empty one.
-  assert.equal(normalizeRequest({ id: 'r2', kind: 'fetch', uri: 'x' }).uploadUri, undefined);
+  assert.equal(normalizeQuery({ id: 'r2', kind: 'fetch', uri: 'x' }).uploadUri, undefined);
 });
 
 test('a fetch request without a uri is refused, and the upload route does not stand in for it', () => {
   // The `uri` is what the agent asked for; `uploadUri` is only where the answer may be
   // delivered. A request naming one and not the other is still incomplete (§6).
-  const check = validateRequests([{ id: 'r1', kind: 'fetch', state: 'requested' }]);
+  const check = validateQueries([{ id: 'r1', kind: 'fetch', state: 'requested' }]);
   assert.equal(check.ok, false);
     assert.ok(check.issues.some((i) => i.code === 'MISSING_URI'));
   });

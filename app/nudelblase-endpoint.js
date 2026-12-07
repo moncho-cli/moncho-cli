@@ -97,6 +97,38 @@ function sendJson(response, status, payload) {
   response.end(body);
 }
 
+/**
+ * Merge the holder's answers onto the agent's outstanding queries (`noodles.md` §6).
+ *
+ * The agent's own list is the spine: a query it asked stays in the reply until the holder
+ * answers it, and the holder's answer is what carries `state` and `content`. A query the
+ * agent never asked is not adopted — the reply is the agent's voice, and the holder speaks
+ * by answering, not by adding asks of its own.
+ *
+ * @param {object[]} asked the queries the agent has outstanding, from its own outbox
+ * @param {object[]} answered the queries as the holder last sent them back
+ * @returns {object[]} the agent's queries, each carrying the holder's answer when there is one
+ */
+function mergeQueryAnswers(asked, answered) {
+  const byId = new Map(
+    (Array.isArray(answered) ? answered : [])
+      .filter((entry) => isObject(entry) && entry.id)
+      .map((entry) => [String(entry.id), entry]),
+  );
+  return (Array.isArray(asked) ? asked : []).map((query) => {
+    const answer = byId.get(String(query.id));
+    if (!answer) return query;
+    // The answer's state and content win; the ask itself (kind, uri, deliver, why) is the
+    // agent's, and a holder that echoed it back differently does not get to rewrite it.
+    return {
+      ...query,
+      ...(answer.state ? { state: answer.state } : {}),
+      ...(isObject(answer.content) ? { content: answer.content } : {}),
+      ...(typeof answer.detail === 'string' && answer.detail.trim() ? { detail: answer.detail.trim() } : {}),
+    };
+  });
+}
+
 /** `204` carries no body at all — that is what makes it "nothing to add". */
 function sendNoContent(response) {
   response.writeHead(STATUS.NO_CONTENT, corsHeaders());
@@ -144,8 +176,11 @@ export function createNudelblaseEndpoint({
   // The board, on disk, between this process and the bubble it spawns
   // (`utils/nudelblase-store.js`). Injected so the exchange is provable without a filesystem.
   writeBoard = null,
-  readOutbox = () => ({ assets: [] }),
+  readOutbox = () => ({ assets: [], query: [] }),
   clearOutbox = null,
+  // The inbox half (`noodles.md` §6.3): consumes a query the holder answered. Injected so the
+  // consumption is provable without a filesystem, like the store above.
+  collectAnswers = null,
   // What the agent is doing right now, for `state.detail` (`utils/nudelblase-activity`).
   // Injected so the exchange is provable without a filesystem, like the store above.
   readActivity = null,
@@ -225,12 +260,38 @@ export function createNudelblaseEndpoint({
     // Only when no turn is in flight: an asset is finished work, and handing one over
     // mid-turn would deliver a file the agent is still writing.
     let produced = [];
-    if (!working) {
+    let queries = [];
+    try {
+      const outbox = readOutbox(sessionId) ?? {};
+      // Assets are **delivery**: handed over once, and only when no turn is in flight, because
+      // an asset is finished work and mid-turn would deliver a file still being written.
+      if (!working) produced = outbox.assets ?? [];
+      // Queries are **state**: they ride every poll until the holder answers them, so the
+      // holder can always see what the agent is waiting for (`noodles.md` §6). Clearing them
+      // with the assets would lose an ask the agent has not been answered on.
+      queries = mergeQueryAnswers(outbox.query ?? [], object.query ?? []);
+    } catch (err) {
+      log(`[Nudelblase] could not read the outbox for ${sessionId}: ${err?.message ?? err}`);
+    }
+
+    // The inbox half (`noodles.md` §6.1, §6.3). A query the holder answered is consumed here:
+    // the bytes are written into the session folder and a **reference** is injected, never the
+    // payload — a large file injected whole would be re-sent on every later model call.
+    // Deterministic: no model call, because the holder already decided what to send.
+    let answered = { saved: [], messages: [] };
+    if (typeof collectAnswers === 'function') {
       try {
-        produced = readOutbox(sessionId)?.assets ?? [];
+        answered = collectAnswers(sessionId, { queries }) ?? answered;
       } catch (err) {
-        log(`[Nudelblase] could not read the outbox for ${sessionId}: ${err?.message ?? err}`);
+        log(`[Nudelblase] could not collect the answers for ${sessionId}: ${err?.message ?? err}`);
       }
+    }
+    for (const entry of answered.messages ?? []) {
+      if (typeof inject !== 'function') break;
+      // A stable id derived from the query, so a poll that repeats the same answer does not
+      // inject the same note twice (`noodles.md` §3.3).
+      const taken = inject(entry.text, { sessionId, messageId: `inbox_${entry.queryId}` });
+      if (taken) injected += 1;
     }
 
     // What the agent is doing, not merely that it is busy (`docs/protocol/nudelblase-activity`).
@@ -261,6 +322,7 @@ export function createNudelblaseEndpoint({
     const reply = buildReply(object.id, {
       messages: missing,
       assets: produced,
+      ...(queries.length ? { query: queries } : {}),
       ...(stateChanged ? { state: nextState } : {}),
     });
 

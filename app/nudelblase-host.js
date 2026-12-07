@@ -2,7 +2,9 @@ import { loadStoredSession } from './session-recorder.js';
 import { createNudelblaseEndpoint } from './nudelblase-endpoint.js';
 import { createBubbleRunner } from './bubble-runner.js';
 import { clearOutbox, readAssetBytes, readOutbox, writeBoard } from '../utils/nudelblase-store.js';
+import { collectAnswers } from '../utils/nudelblase-inbox.js';
 import { readActivity } from '../utils/nudelblase-activity.js';
+import { bubbleSessionDir } from '../utils/bubble-home.js';
 import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
 
 /**
@@ -20,6 +22,20 @@ import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
  * process (`app/bubble-runner.js`), which claims its own id, keeps its own window and writes
  * its own session file. Isolation is what a separate process already is, so the invariant is
  * honoured rather than weakened to get it.
+ *
+ * ## A bubble's store is its own home, and both halves must agree
+ *
+ * A bubble's child runs in `agent/bubbles/<id>` (`utils/bubble-home.js`), so its session
+ * folder, its board, its inbox and its logs all live under that home rather than in the shared
+ * `agent/sessions/`. The board travels between the two processes, so **this** process has to
+ * resolve those same paths or the board would be written to one place and read from another —
+ * which is a bubble that silently never sees what it was asked to work on.
+ *
+ * The rule is the one `inject` already used: **the held session is this process's, and every
+ * other id is a bubble.** It has to be decided from the id alone, before any spawn, because the
+ * endpoint records the board *before* it hands the prompt over — a set of "bubbles I have
+ * spawned" would be empty on a bubble's very first poll, which is exactly the poll that writes
+ * the board the child then reads.
  *
  * A prompt for a bubble that is already working is refused rather than raced: two concurrent
  * turns on one conversation is the case `noodles.md` §16 lists as unspecified.
@@ -44,6 +60,8 @@ import { DEFAULT_NUDELBLASE_HOST } from '../config/constants.js';
  * @param {object|null} [options.bubbles] the bubble runner (`app/bubble-runner.js`), which
  *   gives a bubble this process does not hold its own process; `null` disables it, so a
  *   bubble that is not the held session is refused exactly as it was before
+ * @param {string} [options.bubbleDir] the directory holding one home per bubble
+ *   (`utils/bubble-home.js#BUBBLE_HOME_DIR`), overridable so a test needs no real tree
  * @param {Function} [options.log]
  */
 export function createNudelblaseHost({
@@ -53,11 +71,16 @@ export function createNudelblaseHost({
   token = null,
   port = null,
   host = DEFAULT_NUDELBLASE_HOST,
-  loadSession = (id) => loadStoredSession(id),
+  // The default reader **forwards its options**, and that is load-bearing rather than tidy: a
+  // bubble's record lives in its own home (`utils/bubble-home.js`), so a default that dropped
+  // the `{ dir }` the wrapper below passes would read the shared store for a bubble, find
+  // nothing, and answer every poll with an empty conversation — the bubble would work and the
+  // board would never see a word of it.
+  loadSession = (id, options) => loadStoredSession(id, options),
   log = () => {},
   bubbles = null,
-} = {}) {
-  // The bubble runner is built here rather than in the signature so it can use `log`: a
+  bubbleDir = undefined,
+} = {}) {  // The bubble runner is built here rather than in the signature so it can use `log`: a
   // default parameter cannot see a later one, and a bubble that fails must say so in the
   // host log. `null` disables it, which is what a caller that wants the old refusal passes.
   const bubbleRunner = bubbles === null ? createBubbleRunner({ log }) : bubbles;
@@ -79,21 +102,58 @@ export function createNudelblaseHost({
   /** The session this process holds, or `null` when it holds none yet. */
   const heldId = () => (sessions && typeof sessions === 'object' ? sessions.id ?? null : null);
 
+  /**
+   * Whether an id names a bubble rather than the session this process holds.
+   *
+   * The one rule the store seams and `inject` share, so a board is written and read in the
+   * same place. It is decided from the id alone and never from a record of what has been
+   * spawned: the endpoint records the board *before* it hands the prompt over, so on a
+   * bubble's first poll nothing has been spawned yet.
+   */
+  const isBubbleId = (sessionId) => {
+    const held = heldId();
+    return !(Boolean(held) && String(sessionId) === String(held));
+  };
+
+  /**
+   * The store options for one id: a bubble's own session directory, or `{}` for the held
+   * session and for a process that holds none.
+   *
+   * The shape every store seam already takes (`{ dir }`), so the held session sends exactly
+   * what it sent before this existed.
+   */
+  const storeOptions = (sessionId) => (
+    isBubbleId(sessionId) ? { dir: bubbleSessionDir(sessionId, bubbleDir ? { dir: bubbleDir } : {}) } : {}
+  );
+
   const endpoint = createNudelblaseEndpoint({
-    loadSession,
+    // A bubble's record is in its own home, so the reader is pointed there too: the endpoint
+    // computes every answer from the stored session, and reading the wrong folder would report
+    // a bubble with no conversation at all.
+    loadSession: (id, options = {}) => loadSession(id, { ...storeOptions(id), ...options }),
 
     // The board, on disk, between this process and the bubble it spawns. The endpoint records
     // what the holder sent and delivers what the agent produced; the bubble reads and writes
     // the same two files through `read_nudelblase` / `attach_asset`
     // (`utils/nudelblase-store.js`, `docs/protocol/nudelblase-assets`).
-    writeBoard,
-    readOutbox,
-    clearOutbox,
-    readActivity,
+    writeBoard: (id, object) => writeBoard(id, object, storeOptions(id)),
+    readOutbox: (id) => readOutbox(id, storeOptions(id)),
+    clearOutbox: (id) => clearOutbox(id, storeOptions(id)),
+    readActivity: (id) => readActivity(id, storeOptions(id)),
+
+    // The inbox half (`noodles.md` §6.3). A query the holder answered is consumed here: the
+    // bytes land in the session folder and a reference is injected, never the payload. The
+    // merged query list is passed through: the answer lives on the board, not in the outbox.
+    collectAnswers: (sessionId, options) => collectAnswers(sessionId, {
+      ...storeOptions(sessionId),
+      ...options,
+    }),
 
     // The agent's byte route (`noodles.md` §5.1). `attach_asset` records where each published
-    // file lives; this reads it back when a `GET /asset/<session>/<id>` arrives.
-    serveAsset: (sessionId, assetId) => readAssetBytes(sessionId, assetId),
+    // file lives; this reads it back when a `GET /asset/<session>/<id>` arrives. A bubble's
+    // record and the file it names are both under the bubble's home, so the same options
+    // resolve the map and the bytes.
+    serveAsset: (sessionId, assetId) => readAssetBytes(sessionId, assetId, storeOptions(sessionId)),
 
     // What the agent is doing, reported as `state.detail`
     // (`docs/protocol/nudelblase-activity`).

@@ -51,8 +51,11 @@ export const REPLY_RESERVED_KEYS = [
 export const MESSAGE_ROLES = ['user', 'agent', 'system'];
 export const ASSET_SOURCES = ['agent', 'holder'];
 export const PHASES = ['idle', 'working', 'error', 'unknown'];
-export const REQUEST_KINDS = ['fetch', 'branch'];
-export const REQUEST_STATES = ['requested', 'fulfilled', 'refused', 'unreachable'];
+export const QUERY_KINDS = ['fetch', 'match', 'branch'];
+export const QUERY_STATES = ['requested', 'fulfilled', 'refused', 'unreachable'];
+
+/** How a `fetch` query's bytes should reach the agent (`noodles.md` §6.1). */
+export const QUERY_DELIVERIES = ['asset', 'upload', 'content'];
 
 /** A nudelblase is a JSON Canvas container node, and that is the only type it may be. */
 export const NODE_TYPE = 'group';
@@ -79,9 +82,9 @@ export function assetId() {
   return `a_${hex(4)}`;
 }
 
-/** A fresh request id. */
-export function requestId() {
-  return `r_${hex(4)}`;
+/** A fresh query id. */
+export function queryId() {
+  return `q_${hex(4)}`;
 }
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -140,22 +143,35 @@ export function normalizeAsset(input = {}) {
   return asset;
 }
 
-/** One request, normalised (`noodles.md` §6). */
-export function normalizeRequest(input = {}) {
+/**
+ * One query, normalised (`noodles.md` §6).
+ *
+ * A query is what the agent asks the holder for: `fetch` bytes, `match` a pattern, or
+ * `branch` the node. `content` is the holder's answer, and it is kept here because it is
+ * the one member that carries the answer itself rather than a reference to it (§6.3).
+ */
+export function normalizeQuery(input = {}) {
   const source = isObject(input) ? input : {};
-  const request = {
-    id: asText(source.id) || requestId(),
-    kind: REQUEST_KINDS.includes(source.kind) ? source.kind : 'fetch',
-    state: REQUEST_STATES.includes(source.state) ? source.state : 'requested',
+  const query = {
+    id: asText(source.id) || queryId(),
+    kind: QUERY_KINDS.includes(source.kind) ? source.kind : 'fetch',
+    state: QUERY_STATES.includes(source.state) ? source.state : 'requested',
   };
-  if (typeof source.uri === 'string' && source.uri.trim()) request.uri = source.uri.trim();
-  if (typeof source.why === 'string' && source.why.trim()) request.why = source.why.trim();
-  // Where the holder may POST the bytes for a `fetch` (`noodles.md` §6.1). Kept because a
-  // request that named a route and lost it would leave the holder with no way to fulfil it.
+  if (typeof source.uri === 'string' && source.uri.trim()) query.uri = source.uri.trim();
+  if (typeof source.pattern === 'string' && source.pattern.trim()) query.pattern = source.pattern.trim();
+  if (typeof source.why === 'string' && source.why.trim()) query.why = source.why.trim();
+  // How the bytes should arrive, for a `fetch` (§6.1). Absent means `asset`, which is the
+  // method that needs no route on the agent — so omitting it is the safe default.
+  if (QUERY_DELIVERIES.includes(source.deliver)) query.deliver = source.deliver;
+  // Where the holder may POST the bytes for `deliver: "upload"` (§6.1). Kept because a
+  // query that named a route and lost it would leave the holder with no way to fulfil it.
   if (typeof source.uploadUri === 'string' && source.uploadUri.trim()) {
-    request.uploadUri = source.uploadUri.trim();
+    query.uploadUri = source.uploadUri.trim();
   }
-  return request;
+  // The answer itself (§6.3): the bytes of a `fetch`, the matches of a `match`.
+  if (isObject(source.content)) query.content = { ...source.content };
+  if (typeof source.detail === 'string' && source.detail.trim()) query.detail = source.detail.trim();
+  return query;
 }
 
 /**
@@ -233,8 +249,8 @@ export function normalizeNudelblase(input) {
 
   if (typeof input.color === 'string' && input.color.trim()) object.color = input.color.trim();
   if (typeof input.label === 'string' && input.label.trim()) object.label = input.label.trim();
-  if (Array.isArray(input.requests) && input.requests.length) {
-    object.requests = input.requests.map(normalizeRequest);
+  if (Array.isArray(input.query) && input.query.length) {
+    object.query = input.query.map(normalizeQuery);
   }
   return object;
 }
@@ -259,6 +275,7 @@ export function createNudelblase({
   color = null,
   messages = [],
   assets = [],
+  query = [],
   state = null,
 } = {}) {
   const config = { agentUri, pollMs, autoPoll };
@@ -276,6 +293,7 @@ export function createNudelblase({
     ...(label ? { label } : {}),
     conversation: { messages },
     assets,
+    query,
     state: state || { phase: 'idle' },
     config,
   });

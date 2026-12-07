@@ -63,7 +63,7 @@ const { definition, execute } = defineTool({
       status: 'success',
       id: board.id ?? id,
       assets: board.assets,
-      requests: board.requests,
+      query: board.query,
       state: board.state,
       receivedAt: board.at,
       message: board.assets.length

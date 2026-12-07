@@ -1,0 +1,54 @@
+id: protocol/nudelblase-query
+domain: protocol
+title: The query channel — asking the holder, and receiving the answer
+status: active
+summary: >
+  The agent could not ask the holder for anything. `noodles.md` §6 specifies a `query`
+  member — the reply's own voice for "I need this" — and the endpoint never emitted it: the
+  word did not appear in `app/nudelblase-endpoint.js` at all, and no tool could raise one. So
+  an agent that needed a file the holder was holding had no way to say so, and an answer that
+  arrived had nothing to consume it. This is moncho's end of that contract, in both
+  directions. `appendQuery` records an ask in the outbox beside the assets, and the two are
+  cleared differently on purpose: an asset is *delivery* and is forgotten once handed over,
+  while a query is *state* and rides every poll until the holder answers it. The endpoint
+  carries the outstanding queries on each reply and folds the holder's answer onto them, and
+  the inbox consumes the answer deterministically — no model call — writing the bytes into
+  the session folder and injecting a **reference** rather than the payload, because a large
+  file injected whole would be re-sent on every later model call of the session.
+code:
+  - path: utils/nudelblase-inbox.js
+    symbols: [INBOX_DIR, MAX_INBOX_BYTES, inboxPath, fileNameFor, writeInboxFile, inboxMessage, collectAnswers]
+  - path: utils/nudelblase-store.js
+    symbols: [appendQuery, clearAnsweredQueries, readOutbox]
+  - path: app/nudelblase-endpoint.js
+    symbols: [createNudelblaseEndpoint]
+  - path: app/nudelblase-host.js
+    symbols: [createNudelblaseHost]
+  - path: tools/query_holder.js
+    symbols: [definition, execute, queryIdFor]
+  - path: app/mode-policy.js
+    symbols: [NUDELBLASE_TOOLS]
+tests:
+  - path: tests/nudelblase-query.test.js
+    cases:
+      - a query is recorded as requested and rides the outbox until it is answered
+      - a query is keyed by id, so re-asking replaces rather than duplicating
+      - clearing the outbox keeps an unanswered query, because a query is state not delivery
+      - an answered query is retired by id, so the reply can be empty again
+      - a base64 answer is written to the session folder and the bytes survive
+      - a text answer is accepted too, because base64 is noise for text
+      - a match answer is written too, because discovery is the point of that kind
+      - an answer with no bytes writes nothing rather than an empty file
+      - an answer over the cap is refused rather than written
+      - the filename is derived from the query and the type, so the same answer lands once
+      - the inbox path stays inside the session folder
+      - the note is a reference, never the payload
+      - an answer that carried no file still yields a note, because the outcome matters
+      - collectAnswers writes what arrived and says so, skipping what is still outstanding
+      - the inbox reads the answer from the board, not the outbox, which never learns it
+      - query_holder records a fetch ask in the outbox, and it rides the reply until answered
+      - asking the same thing twice is one query, so a re-ask recovers a missed answer
+      - a match ask needs a pattern, and a fetch ask needs a uri
+      - a match ask carries the pattern, because discovery is what it is for
+      - the endpoint carries the outstanding query, and folds the holder answer onto it
+      - the subject is required of the ask, not of the answer, so a holder can answer a fetch

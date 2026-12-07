@@ -40,5 +40,5 @@ tests:
       - "a prompt with no placeholder is returned unchanged"
       - "every occurrence of a placeholder is replaced"
       - "a placeholder that survived the rendering is reported"
-      - "the shipped prompt renders to the configured budget, and the limit is 600"
+      - "the shipped prompt renders to the configured budget, and the limit is 1000"
       - "the provider sends the rendered prompt, not the placeholder"

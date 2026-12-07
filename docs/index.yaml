@@ -118,3 +118,4 @@ specs:
   - protocol/nudelblase-host
   - protocol/nudelblase-assets
   - protocol/nudelblase-activity
+  - protocol/nudelblase-query

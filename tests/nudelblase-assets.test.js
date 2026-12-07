@@ -226,11 +226,12 @@ test('the board tools are offered to a bubble and never to a terminal session', 
     { type: 'function', function: { name: 'read_file' } },
     { type: 'function', function: { name: 'read_nudelblase' } },
     { type: 'function', function: { name: 'attach_asset' } },
+    { type: 'function', function: { name: 'query_holder' } },
   ];
 
   // `main.js` filters by the flag; the set itself is what this proves is closed.
   const offered = tools.filter((tool) => NUDELBLASE_TOOLS.includes(tool.function.name));
-  assert.deepEqual(offered.map((t) => t.function.name), ['read_nudelblase', 'attach_asset']);
+  assert.deepEqual(offered.map((t) => t.function.name), ['read_nudelblase', 'attach_asset', 'query_holder']);
   assert.ok(!NUDELBLASE_TOOLS.includes('read_file'), 'a project reader is not a board tool');
 });
 
@@ -259,7 +260,7 @@ test('the brief renders the assets, requests and state of the bubble, and says t
   const text = formatNudelblaseBrief({
     id: ID,
     assets: [{ id: 'a1', kind: 'image', uri: 'chart.svg', label: 'the chart', source: 'holder' }],
-    requests: [{ id: 'r1', kind: 'fetch', state: 'requested', uri: 'data.csv' }],
+    query: [{ id: 'q1', kind: 'fetch', state: 'requested', uri: 'data.csv' }],
     state: { phase: 'idle' },
   });
 

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { defineTool } from '../utils/tool-schema.js';
 import { getSession } from '../utils/host.js';
 import { appendAsset, recordAssetFile } from '../utils/nudelblase-store.js';
+import { bubbleAssetPath } from '../utils/bubble-home.js';
 
 /**
  * Attach an asset to the **board** the agent is serving (`docs/protocol/nudelblase-assets`).
@@ -21,6 +22,15 @@ import { appendAsset, recordAssetFile } from '../utils/nudelblase-store.js';
  * project path the tool records where the bytes live and hands the board the **route** that
  * serves them (`/asset/<session>/<id>`, §5.1) — which is what makes the asset reachable in
  * both directions. A URL is passed through untouched: the agent is not the one serving it.
+ *
+ * ## The path is recorded for the *parent*, not for this process
+ *
+ * A bubble runs in a home of its own (`utils/bubble-home.js`), so `report.md` means
+ * `<bubble home>/report.md` to the agent that wrote it — while the endpoint that serves the
+ * bytes is the **parent**, resolving against the workspace root. Recording the bare name would
+ * have the parent look for the file at the repository root and find nothing, so the recorded
+ * path carries the home (`bubbleAssetPath`). Outside a bubble the home is unset and the path is
+ * recorded exactly as it always was.
  */
 
 /** The failure codes this tool can explain, with the line that lets the model fix it. */
@@ -106,7 +116,9 @@ const { definition, execute } = defineTool({
       let assetKey = assetId;
       if (!isAbsolute(uri)) {
         const routeId = assetId ?? routeIdFor(uri);
-        recordAssetFile(id, routeId, { path: uri, ...(kind ? { kind } : {}) }, options);
+        // Recorded for the **parent**, which serves the bytes from the workspace root: inside a
+        // bubble the agent's own cwd is its home, so the home is what makes the two agree.
+        recordAssetFile(id, routeId, { path: bubbleAssetPath(uri), ...(kind ? { kind } : {}) }, options);
         published = `/asset/${id}/${routeId}`;
         assetKey = routeId;
       }

@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { createNudelblaseHost } from '../app/nudelblase-host.js';
 import { PROTOCOL_VERSION } from '../utils/nudelblase/protocol.js';
+import { bubbleSessionDir } from '../utils/bubble-home.js';
 
 /**
  * The nudelblase host: the endpoint bound to a **live** session.
@@ -259,4 +262,109 @@ test('reset() forgets what was injected, so a resumed conversation is not dedupe
   host.endpoint.answerOne(request, null);
 
   assert.deepEqual(tui.submitted, ['do the thing', 'do the thing'], 'the prompt is injectable again');
+});
+
+test('a bubble board is written and read in the bubble home, not the shared store', () => {
+  // The failure this pins: the parent wrote the board to `agent/sessions/<id>/` while the child
+  // — spawned in its own home — read `agent/bubbles/<id>/sessions/<id>/`. The board would
+  // silently vanish, and the bubble would work on nothing. Both sides resolve through
+  // `utils/bubble-home.js`, so there is one definition rather than a path spelled out twice.
+  //
+  // The real store is used rather than a stub, because the claim is about where the bytes land
+  // on disk: a stub would prove the option was passed, not that parent and child agree.
+  // A project-relative directory: the store resolves every path through the sandbox, which
+  // refuses anything outside the tree, so an absolute tmpdir would be refused rather than used.
+  const dir = `agent/bubbles-test-${process.pid}`;
+  try {
+    const host = createNudelblaseHost({
+      sessions: fakeSessions('held-1'),
+      tui: fakeTui(),
+      loadSession: () => stored([]),
+      bubbleDir: dir,
+    });
+
+    // A bubble this process does not hold: its board goes to its own home.
+    host.endpoint.answerOne(node('bub_abc', [{ id: 'm1', role: 'user', text: 'hi' }]), null);
+    assert.ok(
+      fs.existsSync(path.join(dir, 'bub_abc', 'sessions', 'bub_abc', 'nudelblase.json')),
+      'the board is in the bubble\'s own home',
+    );
+    assert.equal(
+      fs.existsSync(path.join('agent', 'sessions', 'bub_abc', 'nudelblase.json')), false,
+      'and never in the shared store',
+    );
+
+    // The held session keeps the shared store, so an ordinary session is unchanged.
+    host.endpoint.answerOne(node('held-1', [{ id: 'm2', role: 'user', text: 'hi' }]), null);
+    assert.ok(
+      fs.existsSync(path.join('agent', 'sessions', 'held-1', 'nudelblase.json')),
+      'the held session still writes the shared store',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join('agent', 'sessions', 'held-1'), { recursive: true, force: true });
+  }
+});
+
+test('a bubble record is read from its own home, so the endpoint sees its conversation', () => {
+  // The other half of the same rule: the endpoint computes every answer from the stored
+  // session, so reading the shared store for a bubble would report a conversation with no
+  // messages at all — the bubble would look idle while its child was working.
+  const asked = [];
+  const host = createNudelblaseHost({
+    sessions: fakeSessions('held-1'),
+    tui: fakeTui(),
+    loadSession: (id, options) => {
+      asked.push({ id, dir: options?.dir });
+      return stored([]);
+    },
+    bubbleDir: 'agent/bubbles',
+  });
+
+  host.endpoint.answerOne(node('bub_abc', []), null);
+  assert.equal(asked[0].dir, bubbleSessionDir('bub_abc'), 'the bubble\'s own store');
+  assert.ok(
+    asked.every((call) => call.dir === bubbleSessionDir('bub_abc')),
+    'every read of a bubble resolves its own store',
+  );
+
+  asked.length = 0;
+  host.endpoint.answerOne(node('held-1', []), null);
+  assert.ok(
+    asked.every((call) => call.dir === undefined),
+    'the held session reads the default store, exactly as before',
+  );
+});
+
+test('the default reader forwards the store options, so a bubble conversation is found', () => {
+  // The bug this pins: the host's default reader was `(id) => loadStoredSession(id)`, which
+  // dropped the `{ dir }` the wrapper above passes. Every injected reader in this file hid it,
+  // so a bubble's board froze at `working` while its child finished and replied — the parent
+  // read the shared store, found nothing, and answered every poll with an empty conversation.
+  const dir = `agent/bubbles-test-${process.pid}`;
+  const home = path.join(dir, 'bub_def', 'sessions', 'bub_def');
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, 'context.json'), JSON.stringify({
+      version: 1,
+      id: 'bub_def',
+      createdAt: new Date().toISOString(),
+      chunks: [{ role: 'assistant', content: 'the answer from the bubble' }],
+    }));
+
+    // No `loadSession` injected: the default is the thing under test.
+    const host = createNudelblaseHost({
+      sessions: fakeSessions('held-1'),
+      tui: fakeTui(),
+      bubbleDir: dir,
+    });
+
+    const reply = host.endpoint.answerOne(node('bub_def', []), null);
+    assert.ok(
+      JSON.stringify(reply.body).includes('the answer from the bubble'),
+      'the bubble conversation is read from its own home',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

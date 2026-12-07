@@ -20,6 +20,8 @@ code:
     symbols: [createNudelblaseHost]
   - path: app/bubble-runner.js
     symbols: [createBubbleRunner, BUBBLE_MAX_INFLIGHT]
+  - path: utils/bubble-home.js
+    symbols: [BUBBLE_HOME_DIR, BUBBLE_HOME_ENV, bubbleHome, bubbleSessionDir, bubbleChildEnv, bubbleAssetPath, bubbleStoreOptions]
   - path: app/session-loop.js
     symbols: [runSessionLoop, askForPrompt, isExitInput]
   - path: config/constants.js
@@ -37,10 +39,16 @@ tests:
       - "the host exposes the handler and never listens unless a port was asked for"
       - "the host binds loopback unless an interface is asked for, and the one it is given when it is"
       - "reset() forgets what was injected, so a resumed conversation is not deduped against it"
+      - "a bubble board is written and read in the bubble home, not the shared store"
+      - "a bubble record is read from its own home, so the endpoint sees its conversation"
   - path: tests/bubble-runner.test.js
     cases:
       - "a bubble gets its own process, named by --session so the answer lands in it"
+      - "the child runs in a home of its own, not in the app repository"
+      - "the home is under agent/, which is the untracked tree"
+      - "the child is told where its home is, and its state paths are relative to it"
       - "the child does not open the endpoint port, because the parent is the one serving"
+      - "a home that cannot be created is a failure, not a bubble that silently never ran"
       - "one turn at a time per bubble, so two concurrent turns never race"
       - "the pool bounds how many bubbles run at once"
       - "a turn that landed clears the failure, and one that did not becomes the state"

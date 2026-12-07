@@ -96,6 +96,18 @@ test('the block tells the agent the board cares about assets, not a transcript',
   assert.match(block, /Read the assets you were handed/, 'and read what was handed over');
 });
 
+test('the block says the holder is reached only through the query, never by fetching its uri', () => {
+  // The live failure this pins: an agent given an asset whose `uri` was the holder's own route
+  // tried `web_fetch` on it, then `run_bash`, then went looking for a port — a whole turn spent
+  // on a route that was never ours to call. The query channel is the only door, and the block
+  // has to say so before the agent reaches for a network tool.
+  const block = formatNudelblaseBlock();
+
+  assert.match(block, /query_holder/, 'it names the one tool that reaches the holder');
+  assert.match(block, /never fetch it yourself/, 'and forbids reaching for it directly');
+  assert.match(block, /not part of the protocol/, 'saying why, so the rule is not arbitrary');
+});
+
 test('without the bubble flag there is no block, so a terminal session is unchanged', () => {
   delete process.env[BUBBLE_ENV];
   assert.equal(nudelblaseBlockMessage(), null);

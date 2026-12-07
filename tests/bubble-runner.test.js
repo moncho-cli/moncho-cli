@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 
 import { createBubbleRunner, BUBBLE_MAX_INFLIGHT } from '../app/bubble-runner.js';
+import { BUBBLE_HOME_DIR, BUBBLE_HOME_ENV, bubbleHome } from '../utils/bubble-home.js';
 
 /**
  * The bubble runner (`docs/protocol/nudelblase-host`).
@@ -12,7 +14,13 @@ import { createBubbleRunner, BUBBLE_MAX_INFLIGHT } from '../app/bubble-runner.js
  * file. Isolation is then what a separate process already is, and the invariant is honoured
  * rather than weakened to get it.
  *
- * The spawner is injected, so every case here is decided without starting a process.
+ * The **place** is the other half, and the reason this suite grew: a separate process is not
+ * by itself a separate directory, so the child used to inherit the app repository as its cwd
+ * and drop its session folder and its work product there. It is now spawned in a home of its
+ * own under the untracked `agent/` tree (`utils/bubble-home.js`).
+ *
+ * The spawner and the directory maker are injected, so every case here is decided without
+ * starting a process or touching a filesystem.
  */
 
 /** A child stand-in that records its argv and can be made to exit. */
@@ -35,23 +43,75 @@ function fakeSpawn() {
   return { spawnFn, calls };
 }
 
-test('a bubble gets its own process, named by --session so the answer lands in it', () => {
+/** A directory maker that records what it was asked to create, creating nothing. */
+function fakeMkdir() {
+  const made = [];
+  return { made, mkdirFn: (dir) => { made.push(dir); } };
+}
+
+/** A runner with both seams faked, so no process and no directory is ever real. */
+function runnerWith(options = {}) {
   const { spawnFn, calls } = fakeSpawn();
-  const runner = createBubbleRunner({ spawnFn, cwd: '/workspace', mainPath: '/workspace/main.js' });
+  const { made, mkdirFn } = fakeMkdir();
+  const runner = createBubbleRunner({ spawnFn, mkdirFn, cwd: '/workspace', ...options });
+  return { runner, calls, made };
+}
+
+test('a bubble gets its own process, named by --session so the answer lands in it', () => {
+  const { runner, calls } = runnerWith();
 
   assert.equal(runner.run('nud_abc', 'chart the revenue'), true);
   assert.equal(calls.length, 1);
   // `--session` is the whole point: without it the child would mint a timestamped id and the
   // answer would land in a conversation nobody asked about.
   assert.deepEqual(calls[0].args, [
-    '/workspace/main.js', '--prompt', 'chart the revenue', '--session', 'nud_abc',
+    path.resolve('/workspace/main.js'), '--prompt', 'chart the revenue', '--session', 'nud_abc',
   ]);
   assert.equal(runner.isWorking('nud_abc'), true, 'the bubble reads as working while it runs');
 });
 
+test('the child runs in a home of its own, not in the app repository', () => {
+  // The contamination this ends: the child inherited the parent's cwd, and every state path in
+  // the app is cwd-relative, so a bubble's session folder and its work product landed in the
+  // repository. Its cwd is its sandbox root, so one change contains all of it.
+  const { runner, calls, made } = runnerWith();
+
+  runner.run('nud_abc', 'do the thing');
+
+  const home = path.resolve('/workspace', bubbleHome('nud_abc'));
+  assert.equal(calls[0].options.cwd, home, 'the child is spawned in its own home');
+  assert.match(home, new RegExp(`${BUBBLE_HOME_DIR}/nud_abc$`), 'under the untracked agent tree');
+  assert.deepEqual(made, [home], 'and the home exists before the spawn, or Node refuses to start');
+});
+
+test('the home is under agent/, which is the untracked tree', () => {
+  // The whole point of the location: `bin/lib/git.sh#ensure_local_excludes` excludes `/agent/`,
+  // so a bubble's entire life is invisible to the user's history with no rule of its own.
+  assert.equal(BUBBLE_HOME_DIR, 'agent/bubbles');
+  assert.equal(bubbleHome('nud_abc'), 'agent/bubbles/nud_abc');
+  // An id is a name, never a path.
+  assert.throws(() => bubbleHome('../escape'), /Unsafe/);
+  assert.throws(() => bubbleHome('a/b'), /Unsafe/);
+});
+
+test('the child is told where its home is, and its state paths are relative to it', () => {
+  // The child needs the home for one thing the sandbox cannot give it: naming a file it
+  // produced in a way the **parent** can resolve (tools/attach_asset.js). The three state paths
+  // are relative, so they land inside the child's cwd — its home — rather than beside it.
+  const { runner, calls } = runnerWith();
+
+  runner.run('nud_abc', 'do the thing');
+  const env = calls[0].options.env;
+
+  assert.equal(env[BUBBLE_HOME_ENV], bubbleHome('nud_abc'));
+  assert.equal(env.SESSION_DIR, 'sessions', 'the store the parent resolves for this bubble');
+  assert.equal(env.LOG_FILE, 'logs/moncho.log');
+  assert.equal(env.THINKING_FILE, 'thinking.md');
+  assert.equal(env.MONCHO_NUDELBLASE_BUBBLE, '1', 'and it is told it serves a board');
+});
+
 test('the child does not open the endpoint port, because the parent is the one serving', () => {
-  const { spawnFn, calls } = fakeSpawn();
-  const runner = createBubbleRunner({ spawnFn, env: { MONCHO_NUDELBLASE_PORT: '32456', KEEP: 'yes' } });
+  const { runner, calls } = runnerWith({ env: { MONCHO_NUDELBLASE_PORT: '32456', KEEP: 'yes' } });
 
   runner.run('nud_abc', 'do the thing');
 
@@ -61,9 +121,21 @@ test('the child does not open the endpoint port, because the parent is the one s
   assert.equal(calls[0].options.env.KEEP, 'yes', 'everything else is inherited');
 });
 
-test('one turn at a time per bubble, so two concurrent turns never race', () => {
+test('a home that cannot be created is a failure, not a bubble that silently never ran', () => {
   const { spawnFn, calls } = fakeSpawn();
-  const runner = createBubbleRunner({ spawnFn });
+  const runner = createBubbleRunner({
+    spawnFn,
+    cwd: '/workspace',
+    mkdirFn: () => { throw new Error('read-only'); },
+  });
+
+  assert.equal(runner.run('nud_abc', 'do the thing'), false);
+  assert.equal(calls.length, 0, 'no process is started in a directory that is not there');
+  assert.match(runner.lastError('nud_abc'), /read-only/, 'and the reason is the bubble state');
+});
+
+test('one turn at a time per bubble, so two concurrent turns never race', () => {
+  const { runner, calls } = runnerWith();
 
   assert.equal(runner.run('nud_abc', 'first'), true);
   // Two concurrent turns on one conversation is the case `noodles.md` §16 lists as
@@ -77,8 +149,7 @@ test('one turn at a time per bubble, so two concurrent turns never race', () => 
 });
 
 test('the pool bounds how many bubbles run at once', () => {
-  const { spawnFn, calls } = fakeSpawn();
-  const runner = createBubbleRunner({ spawnFn, maxInflight: 2 });
+  const { runner, calls } = runnerWith({ maxInflight: 2 });
 
   assert.equal(runner.run('a', 'one'), true);
   assert.equal(runner.run('b', 'two'), true);
@@ -88,8 +159,7 @@ test('the pool bounds how many bubbles run at once', () => {
 });
 
 test('a turn that landed clears the failure, and one that did not becomes the state', () => {
-  const { spawnFn, calls } = fakeSpawn();
-  const runner = createBubbleRunner({ spawnFn });
+  const { runner, calls } = runnerWith();
 
   runner.run('nud_abc', 'do the thing');
   calls[0].child.emit('exit', 1, null);
@@ -102,8 +172,7 @@ test('a turn that landed clears the failure, and one that did not becomes the st
 });
 
 test('stop() kills every bubble still running', () => {
-  const { spawnFn, calls } = fakeSpawn();
-  const runner = createBubbleRunner({ spawnFn });
+  const { runner, calls } = runnerWith();
 
   runner.run('a', 'one');
   runner.run('b', 'two');

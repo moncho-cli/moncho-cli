@@ -4,8 +4,9 @@ import {
   NODE_TYPE,
   PHASES,
   PROTOCOL_CONFIG_KEYS,
-  REQUEST_KINDS,
-  REQUEST_STATES,
+  QUERY_DELIVERIES,
+  QUERY_KINDS,
+  QUERY_STATES,
   REPLY_RESERVED_KEYS,
 } from './model.js';
 import { REPLY_RESERVED_CONFIG_KEYS } from './exchange.js';
@@ -169,32 +170,50 @@ function contradictsKind(kind, uri) {
   return !family.includes(extension);
 }
 
-/** Every request, checked against the request rules (§6). */
-export function validateRequests(requests = []) {
+/** Every query, checked against the query rules (§6). */
+export function validateQueries(queries = []) {
   const issues = [];
   const seen = new Set();
-  asList(requests).forEach((request, index) => {
-    const path = `requests[${index}]`;
-    if (!isObject(request)) {
-      issues.push(issue('error', 'NOT_AN_OBJECT', path, 'A request must be an object.'));
+  asList(queries).forEach((query, index) => {
+    const path = `query[${index}]`;
+    if (!isObject(query)) {
+      issues.push(issue('error', 'NOT_AN_OBJECT', path, 'A query must be an object.'));
       return;
     }
-    const id = asText(request.id).trim();
-    if (!id) issues.push(issue('error', 'MISSING_ID', `${path}.id`, 'A request must carry an id.'));
+    const id = asText(query.id).trim();
+    if (!id) issues.push(issue('error', 'MISSING_ID', `${path}.id`, 'A query must carry an id.'));
     else if (seen.has(id)) {
-      issues.push(issue('warning', 'DUPLICATE_ID', `${path}.id`, `The request id ${id} appears more than once.`));
+      issues.push(issue('warning', 'DUPLICATE_ID', `${path}.id`, `The query id ${id} appears more than once.`));
     } else seen.add(id);
 
-    if (!REQUEST_KINDS.includes(request.kind)) {
+    if (!QUERY_KINDS.includes(query.kind)) {
       issues.push(issue('error', 'UNKNOWN_KIND', `${path}.kind`,
-        `A request kind must be one of ${REQUEST_KINDS.join(', ')}.`));
+        `A query kind must be one of ${QUERY_KINDS.join(', ')}.`));
     }
-    if (request.state !== undefined && !REQUEST_STATES.includes(request.state)) {
+    if (query.state !== undefined && !QUERY_STATES.includes(query.state)) {
       issues.push(issue('error', 'UNKNOWN_STATE', `${path}.state`,
-        `A request state must be one of ${REQUEST_STATES.join(', ')}.`));
+        `A query state must be one of ${QUERY_STATES.join(', ')}.`));
     }
-    if (request.kind === 'fetch' && !asText(request.uri).trim()) {
-      issues.push(issue('error', 'MISSING_URI', `${path}.uri`, 'A fetch request must name the uri to fetch.'));
+    // The subject is required of the **ask**, not of the answer. A holder answering a fetch
+    // sends `{id, state, content}` and has no reason to repeat the `uri` it was asked about —
+    // requiring it there would refuse every answer, which is what this rule did until a probe
+    // caught it. So the check is on a query that is still asking (`requested`, the default).
+    const asking = (query.state ?? 'requested') === 'requested';
+    if (asking && query.kind === 'fetch' && !asText(query.uri).trim()) {
+      issues.push(issue('error', 'MISSING_URI', `${path}.uri`, 'A fetch query must name the uri to fetch.'));
+    }
+    if (asking && query.kind === 'match' && !asText(query.pattern).trim()) {
+      issues.push(issue('error', 'MISSING_PATTERN', `${path}.pattern`, 'A match query must name the pattern to search for.'));
+    }
+    if (query.deliver !== undefined && !QUERY_DELIVERIES.includes(query.deliver)) {
+      issues.push(issue('error', 'UNKNOWN_DELIVERY', `${path}.deliver`,
+        `A delivery must be one of ${QUERY_DELIVERIES.join(', ')}.`));
+    }
+    // `content` is the holder's answer, so it may not ride a query nobody has answered yet
+    // (§6.3): a `requested` query carrying bytes is a peer that has confused the two halves.
+    if (query.content !== undefined && query.state === 'requested') {
+      issues.push(issue('error', 'CONTENT_BEFORE_ANSWER', `${path}.content`,
+        'A query in state "requested" must not carry content.'));
     }
   });
   return result(issues);
@@ -259,7 +278,7 @@ export function validateNudelblase(input, { reference = PROTOCOL_VERSION_STRING 
   }
 
   issues.push(...validateAssets(input.assets).issues);
-  issues.push(...validateRequests(input.requests).issues);
+  issues.push(...validateQueries(input.query).issues);
   return result(issues);
 }
 
@@ -316,7 +335,7 @@ export function validateReply(reply) {
   }
 
   issues.push(...validateAssets(reply.assets).issues);
-  issues.push(...validateRequests(reply.requests).issues);
+  issues.push(...validateQueries(reply.query).issues);
   return result(issues);
 }
 

@@ -69,18 +69,18 @@ test('the budget is normalised, and a broken value falls back to the default', (
   // Anything else falls back to the default: the rule can never be disabled or
   // inverted by a typo in an env file.
   for (const broken of ['', '   ', '0', '-1', 'many', 'NaN', null, undefined, {}]) {
-    assert.equal(normalizeFileLineLimit(broken), 600, `${JSON.stringify(broken)} must fall back`);
+    assert.equal(normalizeFileLineLimit(broken), 1000, `${JSON.stringify(broken)} must fall back`);
   }
 
   // A fallback that is itself broken still lands on the default.
-  assert.equal(normalizeFileLineLimit('broken', 'also broken'), 600);
+  assert.equal(normalizeFileLineLimit('broken', 'also broken'), 1000);
   assert.equal(normalizeFileLineLimit('broken', 400), 400);
 });
 
 test('the ceiling is derived from the budget, never configured separately', () => {
   assert.equal(fileLineCeiling(600), 900);
   assert.equal(fileLineCeiling(300), 450);
-  assert.equal(fileLineCeiling('broken'), 900);
+  assert.equal(fileLineCeiling('broken'), 1500);
 
   const numbers = fileLineNumbers(400);
   assert.equal(numbers.limit, 400);
@@ -126,10 +126,10 @@ test('a placeholder that survived the rendering is reported', () => {
   assert.equal(FILE_LINE_PLACEHOLDERS.length, 2);
 });
 
-test('the shipped prompt renders to the configured budget, and the limit is 600', async () => {
+test('the shipped prompt renders to the configured budget, and the limit is 1000', async () => {
   // The configured value wins over the default.
   assert.equal(FILE_LINE_LIMIT, CONFIGURED, 'the environment sets the budget');
-  assert.equal(FILE_LINE_LIMIT_DEFAULT, 600, 'the default budget is 600');
+  assert.equal(FILE_LINE_LIMIT_DEFAULT, 1000, 'the default budget is 1000');
 
   // ...and the default is what an unset (or broken) variable falls back to. A fresh
   // instance is needed: the module cache would keep the configured one.
@@ -137,7 +137,7 @@ test('the shipped prompt renders to the configured budget, and the limit is 600'
   delete process.env.FILE_LINE_LIMIT;
   try {
     const { FILE_LINE_LIMIT: unset } = await import('../config/constants.js?unset-budget');
-    assert.equal(unset, 600, 'an unset budget falls back to 600');
+    assert.equal(unset, 1000, 'an unset budget falls back to 1000');
   } finally {
     if (previous === undefined) delete process.env.FILE_LINE_LIMIT;
     else process.env.FILE_LINE_LIMIT = previous;

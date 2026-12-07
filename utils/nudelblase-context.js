@@ -68,6 +68,17 @@ export function formatNudelblaseBlock() {
       + ' a chart, a document, an image, a script. Attach what you make rather than describing'
       + ' it in prose — a description of a chart is not a chart. Read the assets you were'
       + ' handed before assuming you must create what they already gave you.',
+    '',
+    // The one rule about *reaching* the holder. An asset's `uri` looks fetchable and is not:
+    // it is the holder's own route, and an agent that tries `web_fetch` on it gets a network
+    // error that teaches it nothing — it spent a whole turn on exactly that. The query channel
+    // is the only door, and saying so costs one line instead of a wasted turn.
+    '**The holder is reached only through the query.** To get an asset\'s bytes, ask for them'
+      + ' with `query_holder` (`kind: "fetch"`, the asset\'s `uri`); to find out which of their'
+      + ' things contain something, use `kind: "match"`. Their `uri` is **their** route, not'
+      + ' yours: never fetch it yourself with `web_fetch`, `run_bash` or anything else. That is'
+      + ' not part of the protocol and it will fail. The answer comes back as a file in your'
+      + ' session folder with a note saying where — read it with `read_file`.',
   ].join('\n');
 }
 

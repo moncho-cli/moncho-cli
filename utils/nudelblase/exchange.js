@@ -4,7 +4,7 @@ import {
   normalizeAsset,
   normalizeMessage,
   normalizeNudelblase,
-  normalizeRequest,
+  normalizeQuery,
   normalizeState,
 } from './model.js';
 
@@ -56,7 +56,7 @@ const asList = (value) => (Array.isArray(value) ? value : []);
 export function mergeReply(object, reply) {
   const base = normalizeNudelblase(object);
   const next = deepCopy(base);
-  const applied = { messages: 0, assets: 0, requests: 0, state: false, config: 0 };
+  const applied = { messages: 0, assets: 0, queries: 0, state: false, config: 0 };
 
   if (!isObject(reply)) return { object: next, changed: false, applied };
 
@@ -80,15 +80,15 @@ export function mergeReply(object, reply) {
   }
   next.assets = [...assets.values()];
 
-  // Requests: the same rule as assets, because a request is a thing with a lifecycle.
-  if (Array.isArray(reply.requests)) {
-    const requests = new Map(asList(next.requests).map((request) => [request.id, request]));
-    for (const incoming of reply.requests) {
-      const request = normalizeRequest(incoming);
-      requests.set(request.id, request);
-      applied.requests += 1;
+  // Queries: the same rule as assets, because a query is a thing with a lifecycle.
+  if (Array.isArray(reply.query)) {
+    const queries = new Map(asList(next.query).map((query) => [query.id, query]));
+    for (const incoming of reply.query) {
+      const query = normalizeQuery(incoming);
+      queries.set(query.id, query);
+      applied.queries += 1;
     }
-    next.requests = [...requests.values()];
+    next.query = [...queries.values()];
   }
 
   // State replaces: a phase is a fact about now, not a history.
@@ -118,7 +118,7 @@ export function mergeReply(object, reply) {
   // is *observable*, which is what lets a test prove the holder stayed sovereign.
   const ignored = REPLY_RESERVED_KEYS.filter((key) => reply[key] !== undefined);
 
-  const changed = applied.messages > 0 || applied.assets > 0 || applied.requests > 0
+  const changed = applied.messages > 0 || applied.assets > 0 || applied.queries > 0
     || applied.state || applied.config > 0;
   return { object: next, changed, applied, ignored };
 }
@@ -133,7 +133,7 @@ export function replyIsEmpty(reply) {
   if (!isObject(reply)) return true;
   if (asList(reply.conversation?.messages).length) return false;
   if (asList(reply.assets).length) return false;
-  if (asList(reply.requests).length) return false;
+  if (asList(reply.query).length) return false;
   if (isObject(reply.state)) return false;
   if (isObject(reply.config) && Object.keys(reply.config).length) return false;
   return true;
@@ -151,7 +151,7 @@ export function buildReply(id, parts = {}) {
     reply.conversation = { messages: parts.messages.map(normalizeMessage) };
   }
   if (Array.isArray(parts.assets) && parts.assets.length) reply.assets = parts.assets.map(normalizeAsset);
-  if (Array.isArray(parts.requests) && parts.requests.length) reply.requests = parts.requests.map(normalizeRequest);
+  if (Array.isArray(parts.query) && parts.query.length) reply.query = parts.query.map(normalizeQuery);
   if (parts.state) reply.state = normalizeState(parts.state);
   if (parts.config) reply.config = { ...parts.config };
   return reply;

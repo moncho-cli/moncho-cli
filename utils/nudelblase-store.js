@@ -3,7 +3,7 @@ import fs from 'fs';
 import { writeFileVerified } from './file-io.js';
 import { resolveProjectPath } from './path-safety.js';
 import { SESSION_DIR } from './session-store.js';
-import { normalizeAsset } from './nudelblase/model.js';
+import { normalizeAsset, normalizeQuery } from './nudelblase/model.js';
 
 /**
  * The board, on disk, between the endpoint and the bubble (`docs/protocol/nudelblase-assets`).
@@ -93,7 +93,7 @@ export function writeBoard(id, object, { dir = SESSION_DIR } = {}) {
   const board = {
     id: String(object?.id ?? id),
     assets: Array.isArray(object?.assets) ? object.assets : [],
-    requests: Array.isArray(object?.requests) ? object.requests : [],
+    query: Array.isArray(object?.query) ? object.query : [],
     state: object?.state && typeof object.state === 'object' ? object.state : { phase: 'unknown' },
     at: new Date().toISOString(),
   };
@@ -104,30 +104,66 @@ export function writeBoard(id, object, { dir = SESSION_DIR } = {}) {
 /**
  * The board the holder last sent, or `null` when there is none.
  *
- * @returns {{id: string, assets: object[], requests: object[], state: object, at: string}|null}
+ * @returns {{id: string, assets: object[], query: object[], state: object, at: string}|null}
  */
 export function readBoard(id, { dir = SESSION_DIR } = {}) {
   return readJson(boardPath(id, { dir }));
 }
 
 /**
- * What the agent has produced for the board, as `{assets: [...]}`.
+ * What the agent has produced for the board, as `{assets: [...], query: [...]}`.
  *
- * @returns {{assets: object[]}}
+ * Two lists, one file, and they are cleared differently on purpose. Assets are **delivery**:
+ * once the holder has them they are forgotten. Queries are **state**: a query stays until the
+ * holder answers it, so clearing the outbox must not forget one the agent is still waiting on.
+ *
+ * @returns {{assets: object[], query: object[]}}
  */
 export function readOutbox(id, { dir = SESSION_DIR } = {}) {
   const stored = readJson(outboxPath(id, { dir }));
-  return { assets: Array.isArray(stored?.assets) ? stored.assets : [] };
+  return {
+    assets: Array.isArray(stored?.assets) ? stored.assets : [],
+    query: Array.isArray(stored?.query) ? stored.query : [],
+  };
 }
 
 /** Write the outbox. */
 function writeOutbox(id, outbox, { dir = SESSION_DIR } = {}) {
-  const body = { assets: Array.isArray(outbox?.assets) ? outbox.assets : [] };
+  const body = {
+    assets: Array.isArray(outbox?.assets) ? outbox.assets : [],
+    query: Array.isArray(outbox?.query) ? outbox.query : [],
+  };
   writeFileVerified(outboxPath(id, { dir }), `${JSON.stringify(body, null, 2)}\n`);
   return body;
 }
 
 /**
+ * Record one query the agent is asking the holder (`noodles.md` §6).
+ *
+ * Keyed by `id`, so re-asking the same query replaces rather than duplicates — which is what
+ * lets an agent recover a `content` payload it missed (§6.3) by re-issuing the same id.
+ *
+ * @param {string} id the session
+ * @param {object} query `{id?, kind, uri?, pattern?, deliver?, why?}`
+ * @returns {object} the stored query
+ */
+export function appendQuery(id, query, { dir = SESSION_DIR } = {}) {
+  const normalized = normalizeQuery({ state: 'requested', ...(query ?? {}) });
+  const current = readOutbox(id, { dir });
+  const query_ = current.query.filter((existing) => existing.id !== normalized.id);
+  query_.push(normalized);
+  writeOutbox(id, { assets: current.assets, query: query_ }, { dir });
+  return normalized;
+}
+
+/** Forget the queries the holder has answered, keeping the ones still outstanding. */
+export function clearAnsweredQueries(id, ids, { dir = SESSION_DIR } = {}) {
+  const current = readOutbox(id, { dir });
+  const answered = new Set((Array.isArray(ids) ? ids : []).map(String));
+  const query = current.query.filter((entry) => !answered.has(String(entry.id)));
+  writeOutbox(id, { assets: current.assets, query }, { dir });
+  return query;
+}/**
  * Attach one asset to the board.
  *
  * Keyed by `id`, so producing the same asset twice replaces rather than duplicates — which is
@@ -143,13 +179,14 @@ export function appendAsset(id, asset, { dir = SESSION_DIR } = {}) {
   const current = readOutbox(id, { dir });
   const assets = current.assets.filter((existing) => existing.id !== normalized.id);
   assets.push(normalized);
-  writeOutbox(id, { assets }, { dir });
+  writeOutbox(id, { assets, query: current.query }, { dir });
   return normalized;
 }
 
-/** Forget the outbox, so a later turn does not re-deliver assets the holder already has. */
+/** Forget the delivered assets, so a later turn does not re-deliver what the holder has. */
 export function clearOutbox(id, { dir = SESSION_DIR } = {}) {
-  writeOutbox(id, { assets: [] }, { dir });
+  const current = readOutbox(id, { dir });
+  writeOutbox(id, { assets: [], query: current.query }, { dir });
 }
 
 /** Project-relative path of the asset-file map. */

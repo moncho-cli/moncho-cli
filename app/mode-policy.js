@@ -81,7 +81,7 @@ export const READ_ONLY_TOOLS = Object.freeze(['read_file', 'hint_file', 'blob', 
  * session has no board, and a tool that could only ever answer `NO_SESSION` costs tokens to
  * send for nothing.
  */
-export const NUDELBLASE_TOOLS = Object.freeze(['read_nudelblase', 'attach_asset']);
+export const NUDELBLASE_TOOLS = Object.freeze(['read_nudelblase', 'attach_asset', 'query_holder']);
 
 /**
  * The one tool that authors the tracking files. It is a writer, but a *scoped* one:

@@ -6,17 +6,36 @@ exchange is provable without a socket, a provider or a session on disk. The **ho
 from the running process — the stored session to read, the front end to inject a prompt
 into, and the turn state to report.
 
-## One process holds one session
+## One process holds one session, and every other bubble gets its own
 
 A moncho process owns exactly one conversation (`utils/session-live.js`,
-`docs/runtime/session-live`), so the host answers for that one and **refuses to inject into
-any other**. A poll naming a different session is still *read* — `loadStoredSession()` is a
-pure disk read, and a board may inventory every conversation from one endpoint — but a
-prompt for a session this process does not hold is refused rather than queued, because
-queueing it would start a turn in a conversation the caller did not name.
+`docs/runtime/session-live`), so the session it holds is driven through the front end. A
+bubble naming any **other** id is not refused: it is given its own process
+(`app/bubble-runner.js`), which claims the id itself, keeps its own window and writes its own
+session file. Isolation is what a separate process already is, so the invariant is honoured
+rather than weakened to get it.
 
-`isWorking()` and `lastError()` follow the same rule: a session this process does not hold
-is never reported as working *here*, whatever it is doing somewhere else.
+A poll naming a different session is still *read* — `loadStoredSession()` is a pure disk read,
+and a board may inventory every conversation from one endpoint.
+
+`isWorking()` and `lastError()` follow the same split: the held session's turn state is this
+process's own, and a bubble's is its child process's, which is why the runner is asked.
+
+## A bubble's home, and why both halves must agree
+
+A bubble's child runs in `agent/bubbles/<id>` (`utils/bubble-home.js`), so its session folder,
+its board, its inbox and its logs live under that home rather than in the shared
+`agent/sessions/`. That is what keeps a board-raised conversation from contaminating the
+repository: before it, the child inherited the app checkout as its cwd, and every state path in
+the app is cwd-relative, so a bubble dropped its session folder into the shared store and its
+work product into the repository root.
+
+The board travels between the two processes, so **this** process has to resolve those same
+paths or the board would be written to one place and read from another — a bubble that
+silently never sees what it was asked to work on. The rule is decided from the id alone, before
+any spawn, because the endpoint records the board *before* it hands the prompt over: a set of
+"bubbles I have spawned" would be empty on a bubble's very first poll, which is exactly the
+poll that writes the board the child then reads.
 
 ## The injection seam is the front end
 

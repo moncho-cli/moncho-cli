@@ -22,13 +22,13 @@ summary: >
   asset unverifiable and therefore unreachable.
 code:
   - path: utils/nudelblase/model.js
-    symbols: [PROTOCOL_VERSION, PROTOCOL_CONFIG_KEYS, VIEW_CONFIG_KEYS, REPLY_RESERVED_KEYS, NODE_TYPE, MESSAGE_ROLES, PHASES, normalizeNudelblase, normalizeMessage, normalizeAsset, normalizeRequest, normalizeState, normalizeConfig, createNudelblase, nudelblaseId]
+    symbols: [PROTOCOL_VERSION, PROTOCOL_CONFIG_KEYS, VIEW_CONFIG_KEYS, REPLY_RESERVED_KEYS, NODE_TYPE, MESSAGE_ROLES, PHASES, QUERY_KINDS, QUERY_STATES, QUERY_DELIVERIES, normalizeNudelblase, normalizeMessage, normalizeAsset, normalizeQuery, normalizeState, normalizeConfig, createNudelblase, nudelblaseId]
   - path: utils/nudelblase/protocol.js
     symbols: [PROTOCOL_VERSION, PROTOCOL_VERSION_STRING, SESSION_HEADER, MEDIA_TYPE, STATUS, CHANNELS, parseVersion, versionMajor, isPreStable, isCompatible, isBatch, corsHeaders]
   - path: utils/nudelblase/exchange.js
     symbols: [REPLY_RESERVED_CONFIG_KEYS, mergeReply, replyIsEmpty, buildReply]
   - path: utils/nudelblase/validate.js
-    symbols: [isFetchableUri, isLocalhostUri, isInlineDataUri, INLINE_ASSET_WARN_BYTES, digestUriDisagrees, validateOneMessage, validateAssets, validateRequests, validateNudelblase, validateReply, assertValid, describeResult]
+    symbols: [isFetchableUri, isLocalhostUri, isInlineDataUri, INLINE_ASSET_WARN_BYTES, digestUriDisagrees, validateOneMessage, validateAssets, validateQueries, validateNudelblase, validateReply, assertValid, describeResult]
 tests:
   - path: tests/nudelblase-protocol.test.js
     cases:
