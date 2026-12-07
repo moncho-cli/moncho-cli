@@ -64,6 +64,32 @@ export function isLocalhostUri(uri) {
   return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(asText(uri).trim());
 }
 
+/**
+ * True when a URI inlines its bytes (`data:`), so the payload travels in the document.
+ *
+ * Inline is legal and useful — it needs no serving peer — but the document is POSTed in full
+ * on every poll (§3), so a large inline asset is re-sent on every poll. A peer SHOULD mask it
+ * instead (§5.3): publish the bytes at a byte route and name them by digest.
+ */
+export function isInlineDataUri(uri) {
+  return /^data:/i.test(asText(uri).trim());
+}
+
+/** How large an inline payload may be before masking it is worth it (§5.3). */
+export const INLINE_ASSET_WARN_BYTES = 4096;
+
+/**
+ * True when a `sha256:` URI's digest disagrees with the asset's `sha256` member, which would
+ * make the asset unverifiable and therefore unreachable (§5.3).
+ */
+export function digestUriDisagrees(uri, sha256) {
+  const match = /^sha256:([0-9a-f]{64})$/i.exec(asText(uri).trim());
+  if (!match) return false;
+  const declared = asText(sha256).trim().toLowerCase();
+  if (!declared) return false;
+  return declared !== match[1].toLowerCase();
+}
+
 /** One message, checked against the three-word vocabulary (§1.3). */
 export function validateOneMessage(message, path = 'message') {
   const issues = [];
@@ -105,6 +131,15 @@ export function validateAssets(assets = []) {
     } else if (isLocalhostUri(uri)) {
       issues.push(issue('warning', 'LOCALHOST_URI', `${path}.uri`,
         'A localhost URI resolves to the reader\'s host, which is rarely the serving peer\'s.'));
+    } else if (isInlineDataUri(uri) && uri.length > INLINE_ASSET_WARN_BYTES) {
+      issues.push(issue('warning', 'INLINE_ASSET', `${path}.uri`,
+        `An inline data: URI of ${uri.length} characters travels in the document on every poll. `
+        + 'Publish the bytes at a byte route and name them by digest instead (§5.3).'));
+    }
+
+    if (digestUriDisagrees(uri, asset.sha256)) {
+      issues.push(issue('warning', 'DIGEST_MISMATCH', `${path}.sha256`,
+        'The sha256: uri and the sha256 member name different bytes, so the asset cannot be verified.'));
     }
 
     if (asset.source !== undefined && !ASSET_SOURCES.includes(asset.source)) {

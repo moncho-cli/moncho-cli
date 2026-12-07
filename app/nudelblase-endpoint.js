@@ -21,7 +21,6 @@ import {
   stateFromSession,
 } from './nudelblase-bridge.js';
 import { clearOutbox, readOutbox, writeBoard } from '../utils/nudelblase-store.js';
-
 /**
  * The nudelblase endpoint — moncho as a protocol **agent** (`noodles.md` §3, §11).
  *
@@ -131,6 +130,9 @@ export function createNudelblaseEndpoint({
   writeBoard = null,
   readOutbox = () => ({ assets: [] }),
   clearOutbox = null,
+  // What the agent is doing right now, for `state.detail` (`utils/nudelblase-activity`).
+  // Injected so the exchange is provable without a filesystem, like the store above.
+  readActivity = null,
 } = {}) {
   if (typeof loadSession !== 'function') {
     throw new TypeError('createNudelblaseEndpoint needs a loadSession(id) function.');
@@ -212,11 +214,28 @@ export function createNudelblaseEndpoint({
       }
     }
 
+    // What the agent is doing, not merely that it is busy (`docs/protocol/nudelblase-activity`).
+    // Read only while a turn is in flight: the record is transient, and a leftover line would
+    // describe work that already ended.
+    let activity = null;
+    let activitySince = null;
+    if (working && typeof readActivity === 'function') {
+      try {
+        const record = readActivity(sessionId);
+        activity = record?.detail ?? null;
+        // `since` is when the *current* activity began, and the record's own timestamp is
+        // exactly that: the moment it was written (`noodles.md` §2).
+        activitySince = record?.at ?? null;
+      } catch (err) {
+        log(`[Nudelblase] could not read the activity for ${sessionId}: ${err?.message ?? err}`);
+      }
+    }
+
     // The state is reported only when it **changed**. A phase is a fact about now, so
     // sending it on every poll would make every reply non-empty and `204` unreachable —
     // and a reply that is never empty is a reply that cannot be idempotent
     // (`noodles.md` §3.2, §3.3).
-    const nextState = stateFromSession({ working, error, since: null });
+    const nextState = stateFromSession({ working, error, since: activitySince, detail: activity });
     const stateChanged = (object.state?.phase ?? 'unknown') !== nextState.phase
       || (object.state?.detail ?? null) !== (nextState.detail ?? null);
 

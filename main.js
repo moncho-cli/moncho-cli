@@ -35,6 +35,7 @@ import { createLogger, logEvent } from './utils/logger.js';
 import { createTrackingAnnouncer } from './app/tracking-block.js';
 import { registerNudelblaseBrief } from './utils/nudelblase-brief.js';
 import { readBoard } from './utils/nudelblase-store.js';
+import { writeActivity } from './utils/nudelblase-activity.js';
 import { createCollapseNotifier } from './app/collapse-notice.js';
 import {
   CONTEXT_MAX_LENGTH_OVERRIDE, BASE_URL, API_KEY, MODEL, describeModel,
@@ -237,6 +238,10 @@ async function main() {
     onProse: tui ? (role, text) => tui.logProse(role, text) : null,
     // Recovered failures go to the overlay, never to the transcript.
     onNotice: (kind, text, options) => notify(kind, text, options),
+    // What the agent is doing right now, for a board watching it (`utils/nudelblase-activity`).
+    // Only a bubble has a board to tell, so a terminal session passes nothing and reports
+    // nothing — the same seam, wired only where there is somebody to read it.
+    onActivity: isBubble ? (activity) => writeActivity(sessions.id, activity) : null,
     // A message queued *while a turn is in flight* is injected mid-turn by the turn loop
     // (app/turn-runner.js, task-backlog item 48) instead of waiting for the turn to end,
     // so a user can steer the work as it runs. The drain rule is the queue's own
@@ -389,8 +394,7 @@ async function main() {
     } catch (error) {
       log(`[Nudelblase] could not read the board for ${sessions.id}: ${error?.message ?? error}`);
     }
-  }
-    // `--continue`: reopen the newest session of *this* era instead of starting a new one
+  }    // `--continue`: reopen the newest session of *this* era instead of starting a new one
     // (`docs/runtime/session-version`, `docs/runtime/session-compat`). The runner only says
     // it was asked for; the choice is made here because this is the process that can read
     // `agent/sessions/` and judge each pin. The verdict is the era rule, so a session the

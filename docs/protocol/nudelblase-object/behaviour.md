@@ -123,11 +123,17 @@ Every issue carries a `path` (`assets[2].uri`) and a `severity`:
   mismatch, a reserved key in a reply;
 - **warning** reports something suspicious without refusing it — a duplicate id, a
   `blob:` URI, a `localhost` URI, a `kind` that contradicts the URI, a non-protocol config
-  key.
+  key, a large inline `data:` URI, a `sha256:` URI that disagrees with `sha256`.
 
 A `blob:` URI is a warning rather than an error because it is *fetchable by its creator*
 and merely useless to everyone else; the peer that holds local bytes must publish them at
 a real URI (`utils/nudelblase/validate.js#isFetchableUri`).
+
+The last two warnings come from §5.3. A **large inline `data:` URI** is flagged because its
+bytes travel in the document on every poll — legal, but worth masking. A **`sha256:` URI
+that disagrees with the `sha256` member** is flagged because the asset cannot then be
+verified, which makes it unreachable (`utils/nudelblase/validate.js#isInlineDataUri`,
+`#digestUriDisagrees`).
 
 ## See also
 

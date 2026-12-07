@@ -153,12 +153,16 @@ export function resolveSessionId(object, headerValue = null) {
  * when the last turn failed. A holder that cannot reach the agent renders that locally
  * and must not write it here, because this object is handed back on the next poll.
  */
-export function stateFromSession({ working = false, error = null, since = null } = {}) {
+export function stateFromSession({ working = false, error = null, since = null, detail = null } = {}) {
   if (error) {
     return { phase: 'error', ...(since ? { since } : {}), detail: String(error) };
   }
-  return { phase: working ? 'working' : 'idle', ...(since ? { since } : {}) };
+  const phase = working ? 'working' : 'idle';
+  // `detail` is the **activity** — what the agent is doing, not merely that it is busy
+  // (`docs/protocol/nudelblase-activity`). It is only meaningful while working: an idle agent
+  // has nothing to report, and a stale line would describe work that already ended.
+  const shown = working && typeof detail === 'string' ? detail.trim() : '';
+  return { phase, ...(since ? { since } : {}), ...(shown ? { detail: shown } : {}) };
 }
-
 /** The roles a peer may see, exported so a test can assert the vocabulary is closed. */
 export const PROTOCOL_ROLES = [...MESSAGE_ROLES];

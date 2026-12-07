@@ -71,6 +71,11 @@ export class ConversationManager {
     // Transient notices (app/notice-overlay.js): a recovered failure is shown in
     // the overlay and expires, instead of staying in the transcript forever.
     this.onNotice = options.onNotice || null;
+    // What the agent is doing right now (`docs/protocol/nudelblase-activity`): a board is told
+    // `working`, and this is the line that says *what* it is working on. The host supplies the
+    // sink — only it knows whether this process serves a board — so a terminal session reports
+    // nothing, exactly as it did before this seam existed.
+    this.onActivity = typeof options.onActivity === 'function' ? options.onActivity : null;
     // The mid-turn injection (task-backlog item 48): a message the user queued while
     // this turn was in flight, read by the turn loop at the top of its per-call loop.
     // The host supplies the function — it is the only side that knows where a queue
@@ -291,6 +296,8 @@ export class ConversationManager {
    *   by `ContextWindow.request()`
    */
   beginModelCall() {
+    // The agent is about to think. A board showing "working" can now say what it is doing.
+    this.noteActivity({ kind: 'thinking' });
     const state = this.pulse.tick();
     // Cleared on every call so a report from an earlier turn can never masquerade as this
     // one's: the turn runner ends a turn by reading it.
@@ -395,12 +402,38 @@ export class ConversationManager {
    * @returns {Promise<boolean>} true when a tool asked for a deferred compaction.
    */
   async handleToolCalls(toolCalls, signal, options = {}) {
+    // The batch is the *visible* half of the turn, so it is what a board is told about:
+    // "running grep" says far more than "working" does.
+    const names = (Array.isArray(toolCalls) ? toolCalls : [])
+      .map((call) => String(call?.name ?? call?.function?.name ?? '').trim())
+      .filter(Boolean);
+    this.noteActivity({ kind: 'tool', tools: names });
     return runToolBatch(this, toolCalls, signal, options);
   }
 
   /** Store, print and announce the tool-free reply that ends a turn. */
   async handleFinalResponse(content) {
+    // The turn is over, so the status is: nothing. A bubble that stopped working must stop
+    // claiming it is, or a board shows a spinner for a conversation that already answered.
+    this.noteActivity(null);
     return storeFinalResponse(this, content);
+  }
+
+  /**
+   * Report what the agent is doing, if anything is listening.
+   *
+   * Presentation only, and a sink that throws must never cost the user their turn — the same
+   * rule every other hook on this class follows (`notifyNotice`, `notifyRetry`).
+   *
+   * @param {{kind: string, tools?: string[]}|null} activity `null` clears it
+   */
+  noteActivity(activity) {
+    if (!this.onActivity) return null;
+    try {
+      return this.onActivity(activity);
+    } catch {
+      return null;
+    }
   }
 
   /** Compatibility shim: the context window as a plain message array. */

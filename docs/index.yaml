@@ -117,3 +117,4 @@ specs:
   - protocol/nudelblase-endpoint
   - protocol/nudelblase-host
   - protocol/nudelblase-assets
+  - protocol/nudelblase-activity

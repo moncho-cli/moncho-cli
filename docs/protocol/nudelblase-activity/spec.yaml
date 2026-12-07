@@ -1,0 +1,43 @@
+id: protocol/nudelblase-activity
+domain: protocol
+title: What the agent is doing
+status: active
+summary: >
+  `state.phase` answers whether an agent is working, and it is one bit: the same bit whether the
+  agent is thinking, reading a file or running the test suite. A board showing `working` for four
+  minutes cannot tell a busy agent from a wedged one. The protocol already has somewhere to put
+  the answer — `state.detail` is OPTIONAL prose a person can read (noodles.md §2) and nothing
+  ever wrote it. The activity now travels on disk as a third sidecar beside the board and the
+  outbox, because the endpoint runs in the parent and the bubble in a child it spawns. A closed
+  vocabulary of two kinds is reported: `thinking` when a model call begins and `tool` when a
+  batch is dispatched, rendered as "running grep". The endpoint reads it only while a turn is in
+  flight and passes it as `state.detail`, which `stateFromSession()` drops outside `working` so a
+  stale line never describes work that already ended; `stateChanged` already compares `detail`,
+  so a change of activity is a change of state. The phase vocabulary is untouched, so an older
+  holder that ignores `detail` sees exactly what it saw before.
+code:
+  - path: utils/nudelblase-activity.js
+    symbols: [ACTIVITY_FILE, ACTIVITY_KINDS, MAX_ACTIVITY_CHARS, activityPath, formatActivity, writeActivity, readActivity, clearActivity]
+  - path: app/conversation-manager.js
+    symbols: [ConversationManager]
+  - path: app/nudelblase-endpoint.js
+    symbols: [createNudelblaseEndpoint]
+  - path: app/nudelblase-bridge.js
+    symbols: [stateFromSession]
+  - path: app/nudelblase-host.js
+    symbols: [createNudelblaseHost]
+  - path: main.js
+    symbols: [main]
+tests:
+  - path: tests/nudelblase-activity.test.js
+    cases:
+      - formatActivity names the activity, and the vocabulary is closed
+      - the activity is written, read back, and cleared
+      - an activity with nothing to say clears rather than writes a stale line
+      - the activity file lives inside the session folder, and refuses an id that could escape
+      - stateFromSession reports the activity as detail, and only while working
+      - the endpoint reports the activity on the poll that follows, and only while working
+      - a change of activity is a change of state, so the next poll carries it
+      - the manager reports thinking before a model call and the tools before a batch
+      - a terminal session reports nothing, because there is no board to tell
+      - a broken activity sink never costs the user their turn

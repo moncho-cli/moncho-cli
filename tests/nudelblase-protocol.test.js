@@ -210,6 +210,27 @@ test('a blob: uri is a warning, not a refusal, and a localhost uri is flagged', 
   assert.ok(local.warnings.some((entry) => entry.code === 'LOCALHOST_URI'));
 });
 
+test('a large inline data: uri is flagged as worth masking, and a small one is not', () => {
+  const big = validateAssets([{
+    id: 'a1', kind: 'application/json', source: 'agent',
+    uri: `data:application/json;base64,${'A'.repeat(5000)}`,
+  }]);
+  assert.equal(big.ok, true, 'inline is legal, not an error');
+  assert.ok(big.warnings.some((entry) => entry.code === 'INLINE_ASSET'), 'a payload that travels every poll is flagged');
+
+  const small = validateAssets([{ id: 'a1', kind: 'text', uri: 'data:text/plain;base64,QUJD', source: 'agent' }]);
+  assert.equal(small.warnings.some((entry) => entry.code === 'INLINE_ASSET'), false, 'a small inline value is fine');
+});
+
+test('a sha256: uri that disagrees with the sha256 member is flagged, and one that agrees is not', () => {
+  const digest = 'a'.repeat(64);
+  const agree = validateAssets([{ id: 'a1', kind: 'text', uri: `sha256:${digest}`, sha256: digest, source: 'agent' }]);
+  assert.equal(agree.warnings.some((entry) => entry.code === 'DIGEST_MISMATCH'), false);
+
+  const disagree = validateAssets([{ id: 'a1', kind: 'text', uri: `sha256:${digest}`, sha256: 'b'.repeat(64), source: 'agent' }]);
+  assert.ok(disagree.warnings.some((entry) => entry.code === 'DIGEST_MISMATCH'), 'unverifiable bytes are named');
+});
+
 test('a duplicate id is reported as a warning, because merging keys on it', () => {
   const result = validateNudelblase({
     ...object(),
