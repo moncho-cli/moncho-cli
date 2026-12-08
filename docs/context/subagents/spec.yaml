@@ -5,7 +5,9 @@ status: active
 summary: >
   A tool result becomes a chunk re-sent on every later call, so a fan-out of greps and reads
   is paid for for the rest of the conversation. A sub-agent takes that cost out of the parent:
-  runSubAgent gives it its own ContextWindow and its own bounded task pulse, a read-only tool
+  runSubAgent gives it its own ContextWindow and its own bounded task pulse
+  (SUBAGENT_MAX_MODEL_CALLS, which defaults to the full PULSE_LIMIT_DEFAULT budget rather than a
+  smaller one of its own), a read-only tool
   set (readOnlyToolset, which subtracts SUBAGENT_DENY_TOOLS so a child is never offered
   investigate or the parent-reaching compact_context), and an AbortSignal derived from the
   parent's, so one ESC cancels the orchestrator and every child under it. A child resolves
@@ -62,6 +64,7 @@ tests:
   - path: tests/subagent-runtime.test.js
     cases:
       - "a child answers with exactly one summary and its own window never touches the parent"
+      - "a child gets the full default budget, not a smaller one of its own"
       - "the child is stopped by its own model-call budget, not the parent pulse"
       - "the read-only toolset advertises and dispatches only readers"
       - "cancelling the parent signal cancels every child"

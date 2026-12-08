@@ -21,6 +21,16 @@ safe:
 | **A read-only tool set** | `readOnlyToolset()` filters the parent's readers through `READ_ONLY_TOOLS`, then subtracts `SUBAGENT_DENY_TOOLS`. A child can investigate and can never write. |
 | **An abort tree** | The child's signal is derived from the parent's, so one ESC cancels the orchestrator **and** every child. A cancelled child resolves a structured cancellation, never a rejection — an aborted fan-out still produces one result per child. |
 
+### The child gets the full budget
+
+`SUBAGENT_MAX_MODEL_CALLS` defaults to `PULSE_LIMIT_DEFAULT` — the **same** budget the main
+agent gets for a whole item, not a small one of its own. A probe that reads a few files, greps
+and answers is the easy case; the one that matters is the search that needs a dozen reads, and
+stopping *that* at a dozen calls made the child answer "reached its model-call budget without a
+final answer" where a few more calls would have finished it. The bound still exists and is
+still the child's own — a child that loops is stopped by its own pulse and can never advance
+the parent's — it is simply no longer tighter than the parent's.
+
 ### Two tools a child is never offered
 
 `SUBAGENT_DENY_TOOLS` names them, and each is denied for its own reason:

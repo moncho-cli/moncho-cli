@@ -24,7 +24,8 @@ import {
  * The model-call pulse, as a pure value (task-backlog: "keep in the context an
  * incremental pulse on each model call, create a hard limit configurable defaulting
  * to 30, and instruct via prompt.md to honor this value. reset it to 0 after marking
- * an item as completed or running compaction").
+ * an item as completed or running compaction"). The default was later raised to 128
+ * (wrap-up) and 256 (failure), which is what the assertions below pin.
  *
  * This file is the counter on its own: the wording, the single crossing report and
  * the reasons a reset records. The **line is disabled right now** — a message
@@ -35,7 +36,7 @@ import {
  * against a stub provider in tests/call-pulse-loop.test.js.
  */
 
-test('normalizePulseLimit defaults to 30 and refuses what is not a positive integer', () => {
+test('normalizePulseLimit defaults to 128 and refuses what is not a positive integer', () => {
   // The constant is read from the environment once, at import: a usable `PULSE_LIMIT` is
   // honoured and only an unusable one falls back — the same rule `normalizePulseLimit`
   // states for a value handed to it. Asserting equality with the default would fail for
@@ -45,12 +46,12 @@ test('normalizePulseLimit defaults to 30 and refuses what is not a positive inte
     normalizePulseLimit(process.env.PULSE_LIMIT, PULSE_LIMIT_DEFAULT),
     'PULSE_LIMIT is the configured value, or the default when the variable is unusable'
   );
-  assert.equal(PULSE_LIMIT_DEFAULT, 30, 'the backlog asks for a default of 30');
-  assert.equal(normalizePulseLimit(undefined), 30);
-  assert.equal(normalizePulseLimit(''), 30);
-  assert.equal(normalizePulseLimit('abc'), 30);
-  assert.equal(normalizePulseLimit('0'), 30, '0 cannot disable the pulse');
-  assert.equal(normalizePulseLimit('-5'), 30);
+  assert.equal(PULSE_LIMIT_DEFAULT, 128, 'the raised default is the wrap-up limit');
+  assert.equal(normalizePulseLimit(undefined), 128);
+  assert.equal(normalizePulseLimit(''), 128);
+  assert.equal(normalizePulseLimit('abc'), 128);
+  assert.equal(normalizePulseLimit('0'), 128, '0 cannot disable the pulse');
+  assert.equal(normalizePulseLimit('-5'), 128);
   assert.equal(normalizePulseLimit('7'), 7);
   assert.equal(normalizePulseLimit('7.9'), 7, 'a fractional limit is truncated, not rejected');
 });
@@ -102,7 +103,7 @@ test('normalizePulseFailLimit keeps the failure limit strictly above the wrap-up
     normalizePulseLimit(process.env.PULSE_FAIL_LIMIT, PULSE_FAIL_LIMIT_DEFAULT),
     'PULSE_FAIL_LIMIT is the configured value, or the default when the variable is unusable'
   );
-  assert.equal(PULSE_FAIL_LIMIT_DEFAULT, 45, 'the failure limit defaults to 45');
+  assert.equal(PULSE_FAIL_LIMIT_DEFAULT, 256, 'the failure limit defaults to 256');
   // The ordering is guaranteed where the pulse is *built*, not at module load: the constant
   // is the raw configuration, so what has to clear the wrap-up limit is the value
   // `createTaskPulse` ends up with. Comparing the constants would fail for a configuration
@@ -113,9 +114,9 @@ test('normalizePulseFailLimit keeps the failure limit strictly above the wrap-up
   );
 
   assert.equal(normalizePulseFailLimit(60), 60, 'a usable value is kept');
-  assert.equal(normalizePulseFailLimit('abc'), 45, 'an unusable value falls back to the default');
-  assert.equal(normalizePulseFailLimit('0'), 45, '0 cannot disable the failure limit');
-  assert.equal(normalizePulseFailLimit('-5'), 45);
+  assert.equal(normalizePulseFailLimit('abc'), 256, 'an unusable value falls back to the default');
+  assert.equal(normalizePulseFailLimit('0'), 256, '0 cannot disable the failure limit');
+  assert.equal(normalizePulseFailLimit('-5'), 256);
   // The two crossings must never coincide, so a value at or below the wrap-up limit is
   // lifted one call above it rather than trusted.
   assert.equal(normalizePulseFailLimit(10, 45, 30), 31, 'a value below the wrap-up limit is lifted above it');

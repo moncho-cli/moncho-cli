@@ -4,8 +4,8 @@ title: A two-limit model-call pulse on every agent request, with three resets
 status: active
 summary: >
   The host counts the agent model calls of the current stretch of work against two
-  configurable limits: the wrap-up limit (PULSE_LIMIT, 30) and the failure limit
-  (PULSE_FAIL_LIMIT, 45, always kept strictly above it). Crossing the wrap-up limit
+  configurable limits: the wrap-up limit (PULSE_LIMIT, 128) and the failure limit
+  (PULSE_FAIL_LIMIT, 256, always kept strictly above it). Crossing the wrap-up limit
   warns the model it is taking too long and to finish the item in flight, and that
   crossing is delivered twice on purpose: a transient notice for the user
   (formatPulseLimitNotice, presentation only) and one appended `user` chunk for the
@@ -45,7 +45,7 @@ code:
 tests:
   - path: tests/call-pulse.test.js
     cases:
-      - "normalizePulseLimit defaults to 30 and refuses what is not a positive integer"
+      - "normalizePulseLimit defaults to 128 and refuses what is not a positive integer"
       - "formatPulseText is disabled so a request carries no extra line"
       - "formatPulseText stays disabled past the hard limit as well"
       - "formatPulseLimitNotice says what happened and what to do about it"

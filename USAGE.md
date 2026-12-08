@@ -195,7 +195,7 @@ cp .env.moncho.example .env.moncho
 | `NATIVE_SELECTION_ENABLED` | off | Hand the mouse to the terminal, so its own drag-to-select and copy work instead of the in-app selection; set `1`, `true`, `on`, `yes` or `y` to turn it on. Off by default, because the two are mutually exclusive on a bare drag: turning it on gives up every mouse interaction in the app (the wheel, the scroll-to-copy band, the click-to-expand tool block and removing a queued message). The alternate screen means the terminal can select only what is drawn, not the scrollback |
 | `PROJECT_LANGUAGE` | unset | Language for tasks, docs and comments; the conversation still follows the user |
 | `FILE_LINE_LIMIT` | `600` | Lines a file may hold before it must be split |
-| `PULSE_LIMIT` | `30` | Model calls before the pulse notice |
+| `PULSE_LIMIT` | `128` | Model calls before the pulse notice |
 | `SECRET_WRITE_LEVEL` | `advice` | What happens when the agent writes a provider-shaped credential into a file git does **not** ignore: `advice` refuses the write once and tells the model, then accepts whatever it sends next; `block` refuses it however many times it is sent; `off` checks nothing. The agent's own state (`agent/`, `.env`, `.moncho*`) is gitignored, so a session save or a scratch file is never gated |
 | `EMPTY_REPLY_MAX` | `2` | How many times one turn is re-asked after the provider answered with neither text nor a tool call, before that answer is accepted and the turn ends |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `off` |

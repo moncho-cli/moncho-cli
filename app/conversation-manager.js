@@ -279,9 +279,9 @@ export class ConversationManager {
    * One agent model call: count it for the pulse, and act on whichever crossing the counter
    * reports.
    *
-   *  - the **wrap-up** limit (`PULSE_LIMIT`, 30) raises one notice telling the model it is
+   *  - the **wrap-up** limit (`PULSE_LIMIT`, 128) raises one notice telling the model it is
    *    taking too long and to finish the item in flight;
-   *  - the higher **failure** limit (`PULSE_FAIL_LIMIT`, 45) hands the item to the drift gate
+   *  - the higher **failure** limit (`PULSE_FAIL_LIMIT`, 256) hands the item to the drift gate
    *    (`app/drift-gate.js`): the item is marked failed, a post-mortem is written and the
    *    checklist moves on. The report is kept on `driftReport`, and `app/turn-runner.js` ends
    *    the turn there instead of spending another call on an item the checklist no longer

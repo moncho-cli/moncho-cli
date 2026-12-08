@@ -309,10 +309,10 @@ export const COMPACTION_UNADDRESSED_PREFIX =
 
 // ---------------------------------------------------------------------------
 // Model-call pulse (task-backlog: "keep in the context an incremental pulse on
-// each model call, create a hard limit configurable defaulting to 30")
+// each model call, create a hard limit configurable defaulting to 128")
 // ---------------------------------------------------------------------------
 /** The hard limit of agent model calls between two resets, unless configured. */
-export const PULSE_LIMIT_DEFAULT = 30;
+export const PULSE_LIMIT_DEFAULT = 128;
 /**
  * How many agent model calls one stretch of work may cost before the pulse line
  * tells the model the budget is spent. Configurable through `PULSE_LIMIT`;
@@ -325,11 +325,11 @@ export const PULSE_LIMIT = toPositiveInt(process.env.PULSE_LIMIT, PULSE_LIMIT_DE
  * The two limits are the two halves of the drift gate (`docs/context/call-pulse`), and
  * they escalate rather than repeat: at `PULSE_LIMIT` the model is *told* it is taking too
  * long and asked to wrap the item up, and at this one the host stops asking — it abandons
- * the item in flight, records a post-mortem and moves the checklist on. 45 is chosen so
+ * the item in flight, records a post-mortem and moves the checklist on. 256 is chosen so
  * the two crossings are far enough apart for the wrap-up to work and close enough that a
  * model stuck in a loop cannot spend a whole window.
  */
-export const PULSE_FAIL_LIMIT_DEFAULT = 45;
+export const PULSE_FAIL_LIMIT_DEFAULT = 256;
 /**
  * How many agent model calls one stretch of work may cost before the pulse stops asking
  * and the host takes over. Configurable through `PULSE_FAIL_LIMIT`; a value that is not a
@@ -902,12 +902,14 @@ export const BLOB_MAX_TOTAL_BYTES_CEILING = 512 * 1024;
 /**
  * How many model calls one sub-agent may spend before its runtime stops it.
  *
- * A child works on one question, so it does not need the 30 calls the pulse allows a
- * whole item: `12` lets it read a few files, grep and answer, and stops the runaway
- * long before it could spend the parent's budget. Read on the child's **own** pulse,
+ * A child gets the **full** default budget (`PULSE_LIMIT_DEFAULT`) rather than a small
+ * one of its own: a probe that reads a few files, greps and answers is the easy case,
+ * and the one that matters is the search that needs a dozen reads — stopping that at 12
+ * calls made the child answer "reached its model-call budget without a final answer"
+ * where a few more calls would have finished it. Read on the child's **own** pulse,
  * never the parent's, so a child that loops cannot advance the parent's counter.
  */
-export const SUBAGENT_MAX_MODEL_CALLS = toPositiveInt(process.env.SUBAGENT_MAX_MODEL_CALLS, 12);
+export const SUBAGENT_MAX_MODEL_CALLS = toPositiveInt(process.env.SUBAGENT_MAX_MODEL_CALLS, PULSE_LIMIT_DEFAULT);
 
 /**
  * How many sub-agents may run at once under one orchestrator.

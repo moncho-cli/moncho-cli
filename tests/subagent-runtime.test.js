@@ -7,6 +7,7 @@ import {
   readOnlyToolset,
   SUBAGENT_STATUS,
 } from '../app/subagent-runtime.js';
+import { SUBAGENT_MAX_MODEL_CALLS, PULSE_LIMIT_DEFAULT } from '../config/constants.js';
 
 /**
  * The sub-agent runtime, driven by a *stub provider* instead of a network.
@@ -61,6 +62,33 @@ test('a child answers with exactly one summary and its own window never touches 
   // The question is the first user chunk, framed by the read-only instruction.
   assert.equal(lastMessages[0].role, 'user');
   assert.match(lastMessages[0].content, /read-only investigation sub-agent/i);
+});
+
+test('a child gets the full default budget, not a smaller one of its own', async () => {
+  // The budget defaults to the same one the main agent gets for a whole item
+  // (`PULSE_LIMIT_DEFAULT`), so a search that needs a dozen reads is not cut short at the
+  // old 12-call default. A child with no `maxModelCalls` runs past 12 calls and still
+  // answers, which the old default could not do.
+  assert.equal(
+    SUBAGENT_MAX_MODEL_CALLS,
+    PULSE_LIMIT_DEFAULT,
+    'the child budget defaults to the full main-agent budget'
+  );
+
+  const answers = Array.from({ length: 15 }, () => toolCall('grep'));
+  answers.push(reply('answered after fifteen probes'));
+  const { callModel } = stubCallModel(answers);
+
+  const result = await runSubAgent({
+    question: 'read widely',
+    callModel,
+    tools: [{ type: 'function', function: { name: 'grep' } }],
+    toolFunctions: { grep: async () => 'noise' },
+  });
+
+  assert.equal(result.status, SUBAGENT_STATUS.DONE, 'the child is not stopped at the old default');
+  assert.equal(result.calls, 16, 'fifteen probes and the answer, all within the default budget');
+  assert.equal(result.summary, 'answered after fifteen probes');
 });
 
 test('the child is stopped by its own model-call budget, not the parent pulse', async () => {

@@ -12,6 +12,8 @@ The backlog entry this implements:
 > keep in the context an incremental pulse on each model call, create a hard limit
 > configurable defaulting to 30, and instruct via prompt.md to honor this value.
 > reset it to 0 after marking an item as completed or running compaction
+>
+> (The default was later raised to 128/256 — see "The two limits" below.)
 
 ## The line is paused
 
@@ -21,7 +23,7 @@ the agent system prompt (`api/ollama.js#callOllama` prepends `config/prompt.md`,
 conversation):
 
 ```
-[pulse] model call 4 of 30 — 26 left. Reset to 0 by completing a task.md item (update_task).
+[pulse] model call 4 of 128 — 124 left. Reset to 0 by completing a task.md item (update_task).
 ```
 
 That line is **disabled right now**, and the reason is worth recording because it is
@@ -57,13 +59,13 @@ the line back on is a deliberate change to `formatPulseText()` plus the two case
 
 ## The two limits: wrap up, then fail
 
-`PULSE_LIMIT` (`config/constants.js`) is the **wrap-up limit**, 30 by default and
-configurable through the environment; `normalizePulseLimit()` falls back to 30 for
+`PULSE_LIMIT` (`config/constants.js`) is the **wrap-up limit**, 128 by default and
+configurable through the environment; `normalizePulseLimit()` falls back to 128 for
 anything that is not a positive integer, so a broken variable can neither disable nor
 invert the pulse. A limit is a limit on *actions* — the budget exists so a window is
 not spent on probes, retries and small steps.
 
-`PULSE_FAIL_LIMIT` is the second, **higher** limit — 45 by default. The two are the two
+`PULSE_FAIL_LIMIT` is the second, **higher** limit — 256 by default. The two are the two
 halves of one escalation, and they are deliberately not the same threshold:
 
 | Crossing | Who acts | What happens |
@@ -73,10 +75,10 @@ halves of one escalation, and they are deliberately not the same threshold:
 The wrap-up crossing is a **warning**, and it stays one: the model is told to finish and
 the call is never refused. The failure crossing is where the host stops asking. The gap
 between the two is what makes the first crossing mean something — an item is only
-taken away after the model was told, at 30, to wrap it up.
+taken away after the model was told, at 128, to wrap it up.
 
 `normalizePulseFailLimit()` keeps the failure limit **strictly above** the wrap-up limit:
-a value that is not a positive integer falls back to 45, and a value at or below
+a value that is not a positive integer falls back to 256, and a value at or below
 `PULSE_LIMIT` is lifted one call above it. A configuration cannot therefore collapse the
 two crossings into one, which would run the drift gate on the very call that first warns
 the model.

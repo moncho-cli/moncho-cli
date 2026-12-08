@@ -20,9 +20,9 @@ import { writeFileVerified } from '../utils/file-io.js';
 /**
  * The drift gate: what the host does when the model-call pulse crosses its **failure** limit.
  *
- * The pulse has two limits (`docs/context/call-pulse`). The first — `PULSE_LIMIT`, 30 — is
+ * The pulse has two limits (`docs/context/call-pulse`). The first — `PULSE_LIMIT`, 128 — is
  * the *wrap-up* limit, and it is only a warning: one notice tells the model it is taking too
- * long and to finish the item in flight. The second — `PULSE_FAIL_LIMIT`, 45 — is where the
+ * long and to finish the item in flight. The second — `PULSE_FAIL_LIMIT`, 256 — is where the
  * host stops asking. This module is that second half, and it is the whole point of having
  * two limits: an instruction with no consequence is a suggestion, while the failure limit is
  * a *deterministic* host action that does not depend on the model choosing to comply.

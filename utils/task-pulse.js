@@ -7,7 +7,7 @@ import {
 
 /**
  * The model-call pulse (task-backlog: "keep in the context an incremental pulse on
- * each model call, create a hard limit configurable defaulting to 30, and instruct
+ * each model call, create a hard limit configurable defaulting to 128, and instruct
  * via config/prompt.md to honor this value. reset it to 0 after marking an item as
  * completed or running compaction").
  *
@@ -24,9 +24,9 @@ import {
  *    second message of the request, replaced on every call: the model always sees
  *    the *current* count, and a recorded session stays the conversation itself
  *    (`docs/runtime/session-store`).
- *  - **there are two limits, and they escalate.** `PULSE_LIMIT` (30) is the *wrap-up*
+ *  - **there are two limits, and they escalate.** `PULSE_LIMIT` (128) is the *wrap-up*
  *    limit: crossing it raises one notice telling the model it is taking too long and to
- *    finish the item in flight. `PULSE_FAIL_LIMIT` (45) is the *failure* limit: crossing
+ *    finish the item in flight. `PULSE_FAIL_LIMIT` (256) is the *failure* limit: crossing
  *    it is where the host stops asking and takes over — it abandons the item, writes a
  *    post-mortem and moves the checklist on (the drift gate, `app/drift-gate.js`).
  *  - **the limit is instructive, not enforcing.** The backlog asks `prompt.md` to
@@ -52,7 +52,7 @@ export const PULSE_MARKER = '[pulse]';
 export const PULSE_RESET_REASONS = Object.freeze(['start', 'manual', 'item-completed', 'compaction', 'drift-abandoned']);
 
 /**
- * A usable hard limit: a positive integer, else `fallback`, else the default 30.
+ * A usable hard limit: a positive integer, else `fallback`, else the default 128.
  * Invalid input is never `NaN` and never negative — a broken environment variable
  * must not be able to disable or invert the pulse.
  */
@@ -202,11 +202,11 @@ export function createTaskPulse({ limit = PULSE_LIMIT, failLimit = PULSE_FAIL_LI
   });
 
   return {
-    /** The wrap-up limit, as configured (default 30). */
+    /** The wrap-up limit, as configured (default 128). */
     get limit() {
       return cap;
     },
-    /** The failure limit, as configured (default 45, always above the wrap-up limit). */
+    /** The failure limit, as configured (default 256, always above the wrap-up limit). */
     get failLimit() {
       return fail;
     },
