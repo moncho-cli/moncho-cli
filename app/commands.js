@@ -1,5 +1,6 @@
-import { listSessions, loadSession, describeSession, migrateStoredSession, sessionChunks, sessionStamps, sessionItems, sessionUsage, sessionModeState, sessionSkin, sessionTaskContent, sessionPlanContent, sessionTitle } from '../utils/session-store.js';
+import { listSessions, loadSession, describeSession, migrateStoredSession, sessionChunks, sessionStamps, sessionItems, sessionUsage, sessionModeState, sessionSkin, sessionTaskContent, sessionPlanContent, sessionTitle, sessionDir } from '../utils/session-store.js';
 import { readConversationLog, readConversationLogMeta } from '../utils/conversation-log-store.js';
+import { recoverInterruptedFanOut } from './session-open.js';
 import { runningVersion, sessionVerdict, sessionVersionRefusal } from '../utils/session-version.js';
 import { isLive } from '../utils/session-live.js';
 import { formatUsageRows, normalizeModelUsage } from '../utils/usage-stats.js';
@@ -253,6 +254,16 @@ export function sessionsCommand() {
         return { ok: false, code: 'NO_WINDOW', message: 'This front end cannot load a session.' };
       }
       manager.contextWindow.replace(chunks, { journal, stamps, items, meta: journalMeta });
+      // A fan-out the previous run never finished left the stored history with an assistant
+      // chunk whose `investigate` calls have no results, which a provider refuses with a 400
+      // forever (`app/subagent-recovery.js`). Closing the gap on the restored window is what
+      // makes the resumed conversation usable again — and what makes the captures the children
+      // wrote reachable through it.
+      const recovered = recoverInterruptedFanOut(manager, { id: session.id, folder: sessionDir(session.id, { dir }) });
+      // The view the host reloads must be the *repaired* window, never the stored chunks: the
+      // recovered results are the chunks that close the dangling calls, so a transcript built
+      // from the stored list would show the very gap the repair just closed.
+      const viewChunks = recovered.repaired ? manager.contextWindow.chunks : chunks;
       // The session file is the accounting record of the conversation, so its
       // per-model table becomes the live one: resuming continues the counts
       // instead of starting them again at zero.
@@ -262,7 +273,7 @@ export function sessionsCommand() {
         ok: true,
         code: 'RESUMED',
         id: session.id,
-        chunks: chunks.length,
+        chunks: viewChunks.length,
         usage,
         // The host reloads the conversation view from these and keeps saving into
         // this same file, so resuming continues the conversation instead of
@@ -270,7 +281,7 @@ export function sessionsCommand() {
         // A resumed `work:on` session opens locked; a file written before the mode
         // existed carries `null` and leaves the session in the state it opened with
         // (docs/interface/modes).
-          resumed: { id: session.id, createdAt: session.createdAt, model: session.model, chunks, stamps, title: sessionTitle(session) },
+          resumed: { id: session.id, createdAt: session.createdAt, model: session.model, chunks: viewChunks, stamps, title: sessionTitle(session) },
         resumedMode: sessionModeState(session),
         // The look the conversation was held in (`docs/interface/skins`): the loop
         // restores it so a resumed session opens in the colours it was written in.

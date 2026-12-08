@@ -68,7 +68,7 @@ const { definition, execute } = defineTool({
     },
     required: [],
   },
-  async execute(args) {
+  async execute(args, ctx = {}) {
     const service = getSubAgentService();
     if (!service) {
       return JSON.stringify({
@@ -97,6 +97,9 @@ const { definition, execute } = defineTool({
       questions,
       profile: typeof args.profile === 'string' ? args.profile : '',
       name: typeof args.name === 'string' ? args.name : null,
+      // The parent's own call id, so every child this spawn starts records the call it
+      // answers on its capture (`app/subagent-recovery.js`).
+      callId: typeof ctx.callId === 'string' ? ctx.callId : null,
       ...(maxModelCalls === undefined ? {} : { maxModelCalls }),
     });
 

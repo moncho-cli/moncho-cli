@@ -47,12 +47,18 @@ code:
     symbols: [normalizeQuestions, definition, execute]
   - path: utils/subagent-profile.js
     symbols: [PROJECT_PROFILE_DIR, SHIPPED_PROFILE_DIR, MAX_PROFILE_CHARS, SHIPPED_PROFILES, isProfileName, profileStem, boundProfileText, resolveProfile, profileMessage, listShippedProfiles]
+  - path: utils/subagent-capture.js
+    symbols: [SUBAGENT_CAPTURE_VERSION, SUBAGENT_CAPTURE_FILE, SUBAGENT_CAPTURE_STATUS, SUBAGENT_CAPTURE_STEP, SubAgentCaptureError, boundCaptureText, emptySubAgentCapture, serializeSubAgentCapture, formatSubAgentCapture, parseSubAgentCapture, appendSubAgentStep, settleSubAgentCapture, subAgentCaptureOutcome]
+  - path: utils/subagent-capture-store.js
+    symbols: [subAgentCapturePath, readSubAgentCapture, writeSubAgentCapture, createSubAgentCaptureWriter, listSubAgentChildren]
+  - path: app/subagent-recovery.js
+    symbols: [SUBAGENT_RECOVERY_INTENT, danglingSubAgentCalls, readChildCaptures, attributeCaptures, recoverySummary, buildRecoveryChunk, planSubAgentRecovery]
   - path: utils/tracking-owner.js
     symbols: [currentOwner, runWithOwner, isSubAgentOwner, subAgentOwner, sessionOwner]
   - path: utils/host.js
     symbols: [registerSubAgentService, getSubAgentService]
   - path: config/constants.js
-    symbols: [SUBAGENT_MAX_MODEL_CALLS, SUBAGENT_MAX_INFLIGHT, SUBAGENT_RESULT_MAX_CHARS, SUBAGENT_CONTEXT_RATIO, SUBAGENT_CONTEXT_TOKENS, SUBAGENT_TOOL_NAME]
+    symbols: [SUBAGENT_MAX_MODEL_CALLS, SUBAGENT_MAX_INFLIGHT, SUBAGENT_RESULT_MAX_CHARS, SUBAGENT_CONTEXT_RATIO, SUBAGENT_CONTEXT_TOKENS, SUBAGENT_CAPTURE_MAX_TEXT, SUBAGENT_TOOL_NAME]
 tests:
   - path: tests/subagent-context.test.js
     cases:
@@ -112,6 +118,32 @@ tests:
       - "a missing, empty or unreadable profile is silence, never an error"
       - "a project profile cannot be read from outside the workspace"
       - "a runaway profile is cut and the cut is stated, not silent"
+  - path: tests/subagent-capture.test.js
+    cases:
+      - "the capture shape is versioned, and a foreign version is refused rather than guessed"
+      - "a step is bounded and the cut is stated, so a capture cannot become a transcript"
+      - "the capture grows step by step and records how the child ended"
+      - "the capture lands in the child own folder, beside its tracking pair"
+      - "a writer flushes every step, so a crash keeps what the child already produced"
+      - "a child with no folder writes nothing rather than throwing"
+      - "a broken or missing capture file reads as null, never a throw"
+      - "a failing write never costs the child its answer"
+      - "a run writes the capture as it works, and settles it when the child lands"
+      - "a child that fails mid-work still leaves everything it had produced"
+      - "a child with no owner writes no capture at all"
+      - "an exhausted child settles as exhausted rather than staying running"
+  - path: tests/subagent-recovery.test.js
+    cases:
+      - "a dangling investigate call is found, and a balanced history yields none"
+      - "a dangling call that is not a sub-agent spawn is left alone"
+      - "a capture answers the call it recorded, and an unnamed capture is matched by position"
+      - "a landed child is reported as its finding, and an unfinished one as the failure it is"
+      - "the recovered chunk is the ordinary tool shape, marked as a recovery"
+      - "the repair closes every dangling call and leaves a balanced history untouched"
+      - "a child whose capture cannot be read is simply absent, never a throw"
+      - "the children of a fan-out are found on disk, and a session with none answers nothing"
+      - "a resumed window is repaired in place, so the next call is well-formed"
+      - "a window with no dangling call is left exactly as it was"
   - path: tests/subagent-sessions.test.js
     cases:
       - "getSession answers the per-agent owner while a child runs, not the registered session"

@@ -11,6 +11,8 @@ import {
 } from '../config/constants.js';
 import { logEvent } from '../utils/logger.js';
 import { runWithOwner } from '../utils/tracking-owner.js';
+import { createSubAgentCaptureWriter } from '../utils/subagent-capture-store.js';
+import { SUBAGENT_CAPTURE_STEP } from '../utils/subagent-capture.js';
 
 /**
  * A sub-agent: a second context window that answers **one** question for its parent.
@@ -160,22 +162,28 @@ function capSummary(text, maxChars = SUBAGENT_RESULT_MAX_CHARS) {
  * @param {number} [options.contextTokens] the child window's token budget (a fraction of the
  *   main context); when it is exceeded the runtime compacts the child's own window
  * @param {Function} [options.onProgress] called with the child's latest process message
- * @returns {Promise<{status: string, summary: string, calls: number, name: string|null}>}
- */
-export async function runSubAgent({
-  question,
-  callModel,
-  tools = [],
-  toolFunctions = {},
-  signal = null,
-  profile = '',
-  name = null,
-  maxModelCalls = SUBAGENT_MAX_MODEL_CALLS,
-  onProgress = null,
-  resultMaxChars = SUBAGENT_RESULT_MAX_CHARS,
-  contextTokens = SUBAGENT_CONTEXT_TOKENS,
-  owner = null,
-} = {}) {
+   * @param {object} [options.owner] the child's own tracking owner (`utils/tracking-owner.js`),
+   *   in force for the whole run: its provider calls carry the child's own affinity key and its
+   *   tool calls resolve to the child's nested tracking pair, never the orchestrator's
+   * @param {string} [options.callId] the parent's `tool_call_id` this child answers, recorded
+   *   on its capture so a resumed session can attribute the child to that call
+   * @returns {Promise<{status: string, summary: string, calls: number, name: string|null}>}
+   */
+  export async function runSubAgent({
+    question,
+    callModel,
+    tools = [],
+    toolFunctions = {},
+    signal = null,
+    profile = '',
+    name = null,
+    maxModelCalls = SUBAGENT_MAX_MODEL_CALLS,
+    onProgress = null,
+    resultMaxChars = SUBAGENT_RESULT_MAX_CHARS,
+    contextTokens = SUBAGENT_CONTEXT_TOKENS,
+    owner = null,
+    callId = null,
+  } = {}) {
   const label = name || 'subagent';
   const window = new ContextWindow({ maxTokens: contextTokens, tools: () => tools });
   const pulse = createTaskPulse({ limit: maxModelCalls });
@@ -187,7 +195,36 @@ export async function runSubAgent({
   }
   window.add({ role: 'user', content: String(question ?? '') });
 
-  const progress = (message) => {
+  /**
+   * The child's **durable capture**, written as it works (`utils/subagent-capture-store.js`).
+   *
+   * A child's working is deliberately absent from the parent's window, which leaves the
+   * parent's *record* with nothing to show for a fan-out that never finished: a crash, a
+   * killed process or a resumed session would lose every child that had not yet answered —
+   * including the ones that had already produced a finding. This handle closes that gap.
+   *
+   * It is created from the child's own folder, so it lands under
+   * `<parent>/subagents/<child>/capture.json` beside the child's tracking pair; with no
+   * owner (no session at all) it is `null` and nothing is written, which is the same
+   * fail-closed direction the tracking store takes. Every step is flushed as it happens, so
+   * what a crash costs is the step in flight and never the ones behind it.
+   */
+  const capture = createSubAgentCaptureWriter({
+    folder: owner?.folder ?? null,
+    id: owner?.id ?? label,
+    parentId: owner?.subagent?.parentId ?? null,
+    callId,
+    profile: owner?.subagent?.profile ?? '',
+    question,
+  });
+
+  /** Record a step for a reader, and report it on screen — the two halves of one event. */
+  const note = (kind, text, { name = null } = {}) => {
+    if (capture) capture.step(kind, text, { name });
+  };
+
+  /** Report a message on screen only: the pinned row's latest line. */
+  const report = (message) => {
     if (typeof onProgress !== 'function') return;
     try {
       onProgress({ name: label, message });
@@ -196,11 +233,44 @@ export async function runSubAgent({
     }
   };
 
+  const progress = (message) => {
+    note(SUBAGENT_CAPTURE_STEP.PROGRESS, message);
+    report(message);
+  };
+
+  /**
+   * End the child: settle its capture, then hand the result back.
+   *
+   * Every exit from the loop goes through here — a final answer, an exhausted budget, a
+   * cancellation, a failure — so the capture always says how the child ended instead of
+   * reading `running` forever. An interrupted child is exactly the case the capture exists
+   * for, so an unsettled file would lose the one distinction that matters: a complete
+   * finding against a partial one.
+   */
+  const finish = (result) => {
+    if (capture) capture.settle({ status: result.status, summary: result.summary ?? null, calls: result.calls ?? 0 });
+    return result;
+  };
+
+  /**
+   * The child's own provider call: the same seam the parent uses, with the child's owner in
+   * force for the duration.
+   *
+   * This is the half that makes a child's calls *its own*. `api/ollama.js#currentAffinityKey`
+   * reads the session through `utils/host.js#getSession`, which answers the per-task owner when
+   * there is one — so without this wrap a child's calls carry the **orchestrator's** affinity
+   * key, and a fan-out of children with differing prefixes all share one cache lane and evict
+   * the parent's own prefix mid-turn. The summariser call rides the same owner for the same
+   * reason: a child's compaction must not land in the parent's lane either.
+   */
+  const callAsChild = (messages, tools, signal, options) =>
+    runWithOwner(owner, () => callModel(messages, tools, signal, options));
+
   let calls = 0;
   try {
     while (true) {
       if (childSignal.aborted) {
-        return { status: SUBAGENT_STATUS.CANCELLED, summary: `Sub-agent "${label}" was cancelled.`, calls, name: label };
+        return finish({ status: SUBAGENT_STATUS.CANCELLED, summary: `Sub-agent "${label}" was cancelled.`, calls, name: label });
       }
 
       // The child's own budget: the pulse is counted before every call, and a call past the
@@ -209,12 +279,12 @@ export async function runSubAgent({
       // refills it, so past the cap the runtime simply stops.
       const state = pulse.tick();
       if (state.count > maxModelCalls) {
-        return {
+        return finish({
           status: SUBAGENT_STATUS.EXHAUSTED,
           summary: `Sub-agent "${label}" reached its model-call budget (${maxModelCalls}) without a final answer.`,
           calls,
           name: label,
-        };
+        });
       }
 
       calls += 1;
@@ -234,7 +304,7 @@ export async function runSubAgent({
             // false` keeps the summariser from answering as an agent, and the empty answer
             // becomes a throw so a blank summary is never written into the window.
             callModel: async (messages, ctx) => {
-              const envelope = await callModel(messages, [], ctx?.signal ?? childSignal, { systemPrompt: false });
+              const envelope = await callAsChild(messages, [], ctx?.signal ?? childSignal, { systemPrompt: false });
               const text = envelope?.message?.content;
               if (typeof text !== 'string' || text.trim() === '') {
                 throw new Error('the sub-agent summariser answered with nothing');
@@ -246,7 +316,7 @@ export async function runSubAgent({
           logEvent('warn', 'subagent', `sub-agent "${label}" could not compact its window`, error);
         }
       }
-      const data = await callModel(window.request(), tools, childSignal, {});
+      const data = await callAsChild(window.request(), tools, childSignal, {});
       if (!data || !data.message) {
         logEvent('warn', 'subagent', 'child provider answered with an empty response');
         continue;
@@ -256,19 +326,31 @@ export async function runSubAgent({
       if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
         progress('running tools');
         // The batch is the child's own, over the child's window: same planner and dispatch
-        // the parent uses, so the concurrency cap and the call order are shared behaviour.
+        // the parent uses, so the concurrency cap and the call order are shared behaviour. The
+        // owner is in force here as it is around the provider call above, so a child's
+        // `update_task` resolves its own nested pair and never the orchestrator's.
         const plan = planToolBatch(message.tool_calls);
         window.add({
           role: 'assistant',
           content: message.content ?? null,
           tool_calls: message.tool_calls,
         });
+        // The prose the child wrote *next to* its calls is part of what it produced: a reader
+        // resuming an interrupted fan-out wants the reasoning, not only the reads.
+        if (typeof message.content === 'string' && message.content.trim() !== '') {
+          note(SUBAGENT_CAPTURE_STEP.ANSWER, message.content);
+        }
         const outcomes = await runWithOwner(owner, () => dispatchToolCalls(plan.accepted, toolFunctions, { signal: childSignal }));
         for (const outcome of outcomes) {
+          const content = typeof outcome.result === 'string' ? outcome.result : JSON.stringify(outcome.result ?? null);
+          // What the child read is the bulk of its work, so it is what a resumed session most
+          // needs to find: the finding it had already reached, with the call that produced it
+          // named. Bounded per step by the capture itself.
+          note(SUBAGENT_CAPTURE_STEP.TOOL, content, { name: outcome.name });
           window.add({
             role: 'tool',
             tool_call_id: outcome.id,
-            content: typeof outcome.result === 'string' ? outcome.result : JSON.stringify(outcome.result ?? null),
+            content,
           });
         }
         // A call beyond the cap still owes a result, exactly as in the parent batch.
@@ -285,20 +367,20 @@ export async function runSubAgent({
       // A tool-free answer is the child's final answer: one summary, bounded, and nothing
       // else of the child's ever crosses back into the parent.
       const summary = capSummary(message.content, resultMaxChars);
-      progress(summary);
-      return { status: SUBAGENT_STATUS.DONE, summary, calls, name: label };
+      report(summary);
+      return finish({ status: SUBAGENT_STATUS.DONE, summary, calls, name: label });
     }
   } catch (error) {
     if (isAbort(error)) {
-      return { status: SUBAGENT_STATUS.CANCELLED, summary: `Sub-agent "${label}" was cancelled.`, calls, name: label };
+      return finish({ status: SUBAGENT_STATUS.CANCELLED, summary: `Sub-agent "${label}" was cancelled.`, calls, name: label });
     }
     logEvent('error', 'subagent', `sub-agent "${label}" failed`, error);
-    return {
+    return finish({
       status: SUBAGENT_STATUS.FAILED,
       summary: `Sub-agent "${label}" failed: ${error.message}`,
       calls,
       name: label,
-    };
+    });
   } finally {
     dispose();
   }
@@ -355,6 +437,7 @@ export function createSubAgentPool({ maxInflight = SUBAGENT_MAX_INFLIGHT } = {})
             maxModelCalls: job.maxModelCalls ?? shared.maxModelCalls ?? SUBAGENT_MAX_MODEL_CALLS,
             contextTokens: job.contextTokens ?? shared.contextTokens ?? SUBAGENT_CONTEXT_TOKENS,
             owner: job.owner ?? null,
+            callId: job.callId ?? null,
           });
         } finally {
           inflight -= 1;

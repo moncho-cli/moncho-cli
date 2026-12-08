@@ -71,5 +71,6 @@ tests:
       - a resumed conversation keeps the key it had before
       - no session registered means no header, even by default
       - a sub-agent is pinned to its own conversation, not the orchestrator
+      - a sub-agent provider call carries the child key, not the orchestrator key
       - buildHeaders sends the key it is handed, and none when it is handed nothing
       - the knob is on unless it is explicitly turned off

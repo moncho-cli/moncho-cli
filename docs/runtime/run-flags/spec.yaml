@@ -24,7 +24,7 @@ code:
   - path: utils/stdin-prompt.js
     symbols: [readStdinPrompt]
   - path: app/session-open.js
-    symbols: [openStoredSession, restoreIntoWindow]
+    symbols: [openStoredSession, restoreIntoWindow, recoverInterruptedFanOut]
   - path: app/session-loop.js
     symbols: [askForPrompt, runSessionLoop]
   - path: main.js

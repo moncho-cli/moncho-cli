@@ -73,6 +73,11 @@ implementation is linked below.
 - With the header **off**, or with no session registered at all (a bare call, a tool-level
   suite), the key is absent. A **sub-agent** names its own conversation, so a child's calls
   are pinned to the child rather than to the orchestrator's session
+- The child's key is the child's because `runSubAgent()` puts the child's owner in force
+  around **every** provider call it makes — the working call and its own compaction's
+  summariser call alike (`app/subagent-runtime.js#runSubAgent`). Only wrapping the tool
+  dispatch would leave `getSession()` answering the registered session, so a fan-out would
+  share the orchestrator's lane and evict the parent's own prefix mid-turn.
 
 ## Responses
 

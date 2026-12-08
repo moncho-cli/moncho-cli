@@ -104,7 +104,10 @@ export async function dispatchToolCalls(entries = [], toolFunctions = {}, { sign
       // The signal rides along so a tool that spawns a child can kill it on cancel
       // (utils/tool-schema.js#defineTool): without it, cancelling only stops *waiting*,
       // never the process, and a child that holds the terminal would keep the UI dead.
-      outcome.result = await run(rawArgs, { signal });
+      // `callId` rides along for the same kind of reason: a tool that spawns a sub-agent
+      // records it on the child's capture, which is what lets a resumed session attribute
+      // the child to the call it answers (`app/subagent-recovery.js`).
+      outcome.result = await run(rawArgs, { signal, callId: id });
       outcome.succeeded = true;
     } catch (error) {
       // The failure becomes an `[error]` chunk so the model can react to it; the

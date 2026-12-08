@@ -54,7 +54,6 @@ const { sessionAffinityEnabled } = await import('../config/constants.js');
 const { sessionDir } = await import('../utils/session-store.js');
 const { registerSession, clearSession } = await import('../utils/host.js');
 const { runWithOwner, subAgentOwner } = await import('../utils/tracking-owner.js');
-
 const ID = '2026-02-14T10-30-00-000Z';
 
 /** One call through the real provider path, answering the headers it presented. */
@@ -150,6 +149,33 @@ test('a sub-agent is pinned to its own conversation, not the orchestrator', asyn
     childHeaders['x-session-id'],
     sessionAffinityKey(sessionDir('parent-session')),
     'a child must not be pinned to the orchestrator',
+  );
+});
+
+test('a sub-agent provider call carries the child key, not the orchestrator key', async (t) => {
+  t.after(() => clearSession());
+  registerSession({ id: 'parent-session' });
+
+  // The case above wraps the call in an owner by hand, which proves the *resolution* rule but
+  // not the wiring. This one drives the real path — the service the `investigate` tool reaches
+  // — so it fails if the runtime ever stops putting the child's owner around its provider
+  // calls. That is the bug this exists for: only the tool dispatch used to be wrapped, so every
+  // child's call carried the orchestrator's key and a fan-out shared one cache lane.
+  const { createSubAgentService } = await import('../app/subagent-service.js');
+  const service = createSubAgentService({
+    callModel: (messages, tools, signal, options) =>
+      callOllama(messages, tools, false, signal, { ...options, systemPrompt: false }),
+    getTools: () => [],
+  });
+
+  await service.run({ questions: ['q?'], name: 'child-session' });
+
+  const childHeaders = requests.at(-1).headers;
+  assert.equal(childHeaders['x-session-id'], sessionAffinityKey(subAgentOwner({ parentId: 'parent-session', id: 'child-session' }).folder));
+  assert.notEqual(
+    childHeaders['x-session-id'],
+    sessionAffinityKey(sessionDir('parent-session')),
+    'the child is pinned to itself, never to the orchestrator it runs under',
   );
 });
 

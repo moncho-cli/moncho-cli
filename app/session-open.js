@@ -7,8 +7,11 @@ import {
   sessionModeState,
   sessionSkin,
   sessionTitle,
+  sessionDir,
 } from '../utils/session-store.js';
 import { readConversationLog, readConversationLogMeta } from '../utils/conversation-log-store.js';
+import { listSubAgentChildren } from '../utils/subagent-capture-store.js';
+import { planSubAgentRecovery } from './subagent-recovery.js';
 
 /**
  * Opening a **named** session at startup (`--session`, `docs/runtime/run-flags`).
@@ -79,6 +82,10 @@ export function openStoredSession(id, { dir = undefined } = {}) {
     // leaves the run in the state it opened with.
     mode: sessionModeState(session),
     skin: sessionSkin(session),
+    // The folder the conversation lives in, so a caller that must look beside it — the
+    // fan-out recovery below reads the children under `<folder>/subagents/` — does not have
+    // to re-derive it from the id and a directory it may not have been handed.
+    folder: sessionDir(session.id, dir ? { dir } : {}),
   };
 }
 
@@ -106,4 +113,54 @@ export function restoreIntoWindow(manager, stored) {
   });
   if (typeof manager.usage?.replace === 'function') manager.usage.replace(stored.usage);
   return true;
+}
+
+/**
+ * Close a fan-out the previous run never finished (`app/subagent-recovery.js`).
+ *
+ * A crash in the middle of a fan-out leaves the stored history holding an assistant chunk whose
+ * `investigate` calls have no results — and a provider refuses such a history with a 400,
+ * permanently, because the history is carried from call to call. That would make the session
+ * unusable *and* the captures the children wrote unreachable through it, which is exactly
+ * backwards: the crash is when they matter most. This is the repair.
+ *
+ * It runs on the **restored window** rather than on the stored chunks, because the window is what
+ * the next call sends — closing the gap there is what makes the resume work, and it is also what
+ * keeps the record on disk untouched until the next save writes the repaired history.
+ *
+ * The recovered chunks are **appended**, never spliced in, and that is not a shortcut: a dangling
+ * `tool_calls` chunk is by construction the last chunk of the history (the batch stores it before
+ * it dispatches, and the results are what never arrived), so appending is where its results
+ * belong. The three index-aligned arrays follow through `add()`, which is why the repair goes
+ * through the window rather than through `replace()`.
+ *
+ * @param {object} manager the ConversationManager whose window was just restored
+ * @param {object} stored the result of `openStoredSession()`
+ * @param {object} [options]
+ * @param {string} [options.dir] the sessions directory (a test's non-default one)
+ * @param {Function} [options.readdir] the directory reader (injected for tests)
+ * @param {Function} [options.readCapture] the capture reader (injected for tests)
+ * @returns {{repaired: boolean, calls: object[], recovered: number}} the repair report
+ */
+export function recoverInterruptedFanOut(manager, stored, { dir = null, readdir = null, readCapture = null } = {}) {
+  const window = manager?.contextWindow;
+  if (!window || typeof window.add !== 'function') return { repaired: false, calls: [], recovered: 0 };
+  const id = stored?.id;
+  if (typeof id !== 'string' || id.trim() === '') return { repaired: false, calls: [], recovered: 0 };
+
+  const parentFolder = typeof stored.folder === 'string' && stored.folder
+    ? stored.folder
+    : sessionDir(id, dir ? { dir } : {});
+  const children = typeof readdir === 'function'
+    ? listSubAgentChildren(parentFolder, readdir)
+    : listSubAgentChildren(parentFolder);
+
+  const plan = planSubAgentRecovery({
+    chunks: window.chunks,
+    parentFolder,
+    children,
+    ...(typeof readCapture === 'function' ? { readCapture } : {}),
+  });
+  for (const chunk of plan.chunks) window.add(chunk);
+  return { repaired: plan.repaired, calls: plan.calls, recovered: plan.recovered };
 }

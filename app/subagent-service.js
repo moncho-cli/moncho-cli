@@ -106,9 +106,10 @@ export function createSubAgentService({
    * @param {string} [options.profile] the child system prompt; `''` means "never Moncho's"
    * @param {string} [options.name] a label for the run (a fan-out suffixes it with an index)
    * @param {number} [options.maxModelCalls] the per-child call budget
+   * @param {string} [options.callId] the parent's `tool_call_id` this spawn answers
    * @returns {Promise<object[]>} one `runSubAgent()` result per question, in question order
    */
-  async function run({ questions = [], profile = '', name = null, maxModelCalls = SUBAGENT_MAX_MODEL_CALLS } = {}) {
+  async function run({ questions = [], profile = '', name = null, maxModelCalls = SUBAGENT_MAX_MODEL_CALLS, callId = null } = {}) {
     const list = (Array.isArray(questions) ? questions : [])
       .map((question) => String(question ?? '').trim())
       .filter((question) => question !== '');
@@ -128,6 +129,10 @@ export function createSubAgentService({
     const jobs = list.map((question, index) => ({
       question,
       name: labelFor(name, index, list.length),
+      // The parent's `tool_call_id` this spawn answers, recorded on every child's capture so a
+      // resumed session can attribute a child to the call it answers rather than guessing from
+      // the text (`app/subagent-recovery.js`).
+      callId: typeof callId === 'string' && callId.trim() !== '' ? callId.trim() : null,
       // The label the reader sees is the profile *name*; the child runs under the profile
       // *text* (`utils/subagent-profile.js`). An unknown name resolves to '' — silence, never
       // Moncho's prompt — which is the same absence rule the runtime defaults to.

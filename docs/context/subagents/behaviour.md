@@ -94,6 +94,84 @@ reach `request()`.
   the provider's call/result pairing stays balanced. The chunk is added *before* the pin is
   cleared, so the hand-over has no gap.
 
+## The capture: what a child produced survives it
+
+Everything above keeps a child's working *out* of the parent's window, which is right for the
+context and wrong for **durability**: the parent's record holds nothing about a fan-out until
+the child answers, so a crash, a killed process or a resumed session lost every child that had
+not yet landed — including the ones that had already reached a finding.
+
+`utils/subagent-capture.js` owns the shape of the file that closes that gap and
+`utils/subagent-capture-store.js` owns where it lives. One child, one file, in the folder
+`subAgentOwner()` already resolves for its tracking pair:
+
+    agent/sessions/<parent>/subagents/<child>/capture.json
+
+Three properties make it worth having:
+
+- **it grows as the child works.** `createSubAgentCaptureWriter()` starts the file the moment
+the child starts — so a child killed on its very first call is still findable, and a resumed
+session can tell "asked and never answered" from "never asked" — and appends one step per
+thing the child does: its process messages, the prose beside its calls, what each tool handed
+back (with the call named), and the summary it finally returned. Every step is flushed as it
+happens, and the file is rewritten whole from a record that only grows, so what a crash costs
+is the step in flight and never the ones behind it.
+- **it is a record, not a window.** Nothing in it is ever sent to a provider. It is the same
+fact as the pinned block (`app/subagent-block.js`), written where a crash cannot take it —
+which is also why every step is bounded at `SUBAGENT_CAPTURE_MAX_TEXT` with the cut stated: a
+child that read a 40 KB blob must not write a transcript in disguise. The number of steps
+needs no cap of its own, because a child's steps are already bounded by its own model-call
+budget and the per-batch tool cap.
+- **a settled capture says how it ended.** Every exit from the child loop — a final answer, an
+exhausted budget, a cancellation, a failure — settles the file, so it never reads `running`
+forever. An interrupted child is exactly the case the capture exists for, so that distinction
+is the one it must not lose: a complete finding against a partial one.
+
+Writing is **best effort and never fatal**: a capture is insurance, not the channel a child's
+answer travels on, so a write that fails is logged and the child carries on. Failing the run
+because a bookkeeping file could not be written would trade a certain answer for a possible
+record of it. Reading is forgiving in the same spirit — a missing or unreadable file answers
+`null`, never a throw, so a broken capture cannot block a resume.
+
+## Recovering a fan-out that never finished
+
+A capture is only worth having if a resumed session can *reach* it, and the crash that makes it
+matter is exactly the one that makes the session unusable. The assistant chunk carrying an
+`investigate` fan-out is stored **before** the batch dispatches (`app/tool-batch.js`), and the
+autosave writes it on the leading edge (`app/session-autosave.js`) — so a crash mid-fan-out leaves
+a stored history whose `tool_calls` have no matching `tool` results. The resume path restores that
+verbatim, and a provider refuses such a history with a 400: **permanently**, because the history is
+carried from call to call. The session is then dead *and* the captures the children wrote are
+unreachable through it, which is backwards.
+
+`app/subagent-recovery.js` is the repair. It is deliberately the pure half — the captures are read
+through an injected reader, and nothing there writes or calls a provider — and three rules keep it
+honest:
+
+- **only a dangling `investigate` call is touched.** A history can be unbalanced for reasons that
+have nothing to do with sub-agents (a compaction that split a batch, a hand-edited record), and
+inventing a result for a `read_file` would be a lie about what the tool returned. The pairing is
+read with `api/provider-analysis.js#analyzeToolPairing`, the same reader the provider diagnostic
+uses, so "unanswered" means one thing in this codebase rather than two.
+- **a child's own capture answers the call.** `subAgentCaptureOutcome()` reports the finding the
+child had really reached — its summary, or the prose and tool results its steps recorded — never a
+bare step count, which would tell the model that something happened without saying what. A call
+whose children all landed is promoted as a success; one with a child that never finished is marked
+`[error]` and still carries what the others produced. A capture that recorded no call id (written
+before the field existed) is matched by position, last and never stealing a child from a call that
+named it.
+- **the repair is additive.** It appends `tool` chunks and never rewrites or drops an existing one,
+so a history that was already well-formed is returned unchanged and a resumed conversation keeps
+every byte it had. A dangling `tool_calls` chunk is by construction the *last* chunk of the history
+(the results are what never arrived), so appending is where its results belong — and the three
+index-aligned arrays follow through `window.add()` rather than through `replace()`.
+
+The repair runs on the **restored window** (`app/session-open.js#recoverInterruptedFanOut`), because
+the window is what the next call sends: closing the gap there is what makes the resume work, and it
+leaves the record on disk untouched until the next save writes the repaired history. `main.js`
+calls it after `--session` restores, and `/sessions` after its own restore, so both resume paths are
+repaired. A capture that cannot be read is simply absent — a broken file must never block a resume.
+
 ## The seam the tool reaches
 
 A tool is a plain function with JSON arguments, so `tools/investigate.js` cannot be handed

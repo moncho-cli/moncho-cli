@@ -965,3 +965,19 @@ export const SUBAGENT_CONTEXT_TOKENS = Math.max(1, Math.floor(CONTEXT_MAX_LENGTH
  * result unattributable to the call the model made.
  */
 export const SUBAGENT_TOOL_NAME = 'investigate';
+
+/**
+ * How much of one step a sub-agent's durable capture keeps, in characters.
+ *
+ * A child's capture (`utils/subagent-capture.js`) grows as it works, so that a crash, a
+ * killed process or a resumed session still holds whatever the child had already produced.
+ * The capture is a **record for a reader**, never a window: nothing in it is sent to a
+ * provider. That is what makes a bound necessary rather than optional — a child that read a
+ * 40 KB blob would otherwise write a transcript in disguise, and the whole point of a
+ * sub-agent is that its transcript stays out of the conversation.
+ *
+ * The bound is per **step**, not per file: the number of steps needs no cap of its own,
+ * because a child's steps are already bounded by its own model-call budget
+ * (`SUBAGENT_MAX_MODEL_CALLS`) and the per-batch tool cap (`MAX_PARALLEL_TOOL_CALLS`).
+ */
+export const SUBAGENT_CAPTURE_MAX_TEXT = toPositiveInt(process.env.SUBAGENT_CAPTURE_MAX_TEXT, 4000);

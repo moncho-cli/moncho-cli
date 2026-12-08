@@ -43,7 +43,7 @@ import {
   NUDELBLASE_PORT, NUDELBLASE_TOKEN, NUDELBLASE_HOST,
 } from './config/constants.js';
 import { createNudelblaseHost } from './app/nudelblase-host.js';
-import { openStoredSession, restoreIntoWindow } from './app/session-open.js';
+import { openStoredSession, restoreIntoWindow, recoverInterruptedFanOut } from './app/session-open.js';
 import { ensureTrackingFiles } from './utils/tracking-store.js';
 import { resolveContextSize, formatContextLimit } from './utils/context-size.js';
 import { describeCompactionSplit } from './utils/compaction.js';
@@ -321,6 +321,15 @@ async function main() {
     const opened = openStoredSession(flags.session);
     if (opened) {
       restoreIntoWindow(manager, opened);
+      // A fan-out the previous run never finished leaves the stored history holding an
+      // assistant chunk whose `investigate` calls have no results, which a provider refuses
+      // with a 400 forever — and which would make the captures the children wrote unreachable
+      // through the very session that needs them. Closing the gap on the restored window is
+      // what makes the resume work (`app/subagent-recovery.js`).
+      const recovered = recoverInterruptedFanOut(manager, opened);
+      if (recovered.repaired) {
+        log(`[Session] Closed ${recovered.calls.length} interrupted sub-agent call(s) (${recovered.recovered} with a capture).`);
+      }
       // The identity's own facts travel with it: the start date, the model that answered and
       // the title the conversation was written with, so the record keeps saying when the
       // conversation started rather than when it was reopened.
