@@ -48,6 +48,15 @@ import {
 /** The marker every pulse line starts with, so an agent can recognise one. */
 export const PULSE_MARKER = '[pulse]';
 
+/**
+ * The marker every **host-authored** message starts with.
+ *
+ * A host message is delivered as a `user` chunk — the model must read it as something
+ * said to it — so the marker is the only thing that keeps it from being mistaken for
+ * the person's own words (`app/undo-command.js` refuses to rewind to one).
+ */
+export const HOST_MARKER = '[host]';
+
 /** The reasons a pulse may be reset to 0, the two the backlog names included. */
 export const PULSE_RESET_REASONS = Object.freeze(['start', 'manual', 'item-completed', 'compaction', 'drift-abandoned']);
 
@@ -145,7 +154,7 @@ export function formatPulseLimitNotice({ count = 0, limit = PULSE_LIMIT } = {}) 
 export function formatPulseWrapUpMessage({ count = 0, limit = PULSE_LIMIT } = {}) {
   const used = Math.max(0, Math.trunc(Number(count) || 0));
   const cap = normalizePulseLimit(limit);
-  return `[host] model-call budget: the wrap-up limit was passed at call ${used} of ${cap}.`
+  return `${HOST_MARKER} model-call budget: the wrap-up limit was passed at call ${used} of ${cap}.`
     + ' You are taking too long on this item. Stop starting new work and finish it: verify what you'
     + ' changed and call update_task action "complete", which refills the budget.'
     + ' Past the higher failure limit the host abandons the item without you — it marks it failed,'

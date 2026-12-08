@@ -25,6 +25,16 @@ import { readTaskContent } from '../utils/tracking-store.js';
 export const WORK_DRIVE_MAX_ATTEMPTS = 2;
 
 /**
+ * The opening of the self-drive's prompt.
+ *
+ * The prompt is a `user` chunk like any other, and the only thing that tells it apart
+ * from something the *person* typed is its wording (`app/undo-command.js` refuses to
+ * rewind to a message the host wrote). Naming it once keeps the formatter and the
+ * recogniser from drifting apart.
+ */
+export const WORK_PROMPT_PREFIX = `Work through this item of ${TASK_FILE}: `;
+
+/**
  * The prompt for one item.
  *
  * It names the item verbatim and restates the tracking loop, because the model has to
@@ -33,7 +43,7 @@ export const WORK_DRIVE_MAX_ATTEMPTS = 2;
  */
 export function formatWorkPrompt(item) {
   const text = String(item?.text ?? '').trim() || 'the next pending item';
-  return `Work through this item of ${TASK_FILE}: ${text}\n\n`
+  return `${WORK_PROMPT_PREFIX}${text}\n\n`
     + 'Plan the steps in implementation_plan.md, verify each one, then mark the item done '
     + 'with update_task so the session can move to the next item.';
 }

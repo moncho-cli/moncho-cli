@@ -1,0 +1,52 @@
+id: interface/undo
+domain: interface
+title: The /undo rewind
+status: active
+summary: >
+  /undo takes the last turn back: it removes the conversation from the user's last
+  message onwards and puts that message back in the input box, so the second attempt
+  costs an edit rather than a retype. The target is the last message the *person* wrote,
+  never one the host wrote — the approach ask, the empty-reply re-ask, the pulse wrap-up,
+  the loop guard's re-ask and the work:on hand-out all arrive as user chunks, and
+  isHostInstruction() recognises them by their opening so a rewind never lands on the
+  host's own text. findRewindTarget() scans backwards and answers the newest real message
+  with the count to keep, so the message and everything after it go together.
+  ContextWindow#rewind() trims the window and its parallel marks and attributions
+  together and drops the leaving chunks from the journal by identity, so a chunk a
+  compaction already summarised away is never lost. The command moves the window and
+  returns the message; the host replaces the transcript, repaints the meter and puts the
+  message back in the box through tui.fillPrompt(). It declares no busy: 'parallel', so
+  it is refused mid-turn because it changes the conversation.
+code:
+  - path: app/undo-command.js
+    symbols: [undoCommand, findRewindTarget, isHostInstruction]
+  - path: app/context-window.js
+    symbols: [ContextWindow]
+  - path: app/commands.js
+    symbols: [createDefaultCommands, runCommand]
+  - path: app/session-loop.js
+    symbols: [handleCommand]
+  - path: app/tui-surface.js
+    symbols: [createTuiSurface]
+  - path: app/prompt-keys.js
+    symbols: [createPromptKeys]
+  - path: app/work-drive.js
+    symbols: [formatWorkPrompt, WORK_PROMPT_PREFIX]
+  - path: utils/task-pulse.js
+    symbols: [formatPulseWrapUpMessage, HOST_MARKER]
+tests:
+  - path: tests/undo-command.test.js
+    cases:
+      - "isHostInstruction() tells a host message from one the user wrote"
+      - "findRewindTarget() lands on the last message the user wrote, skipping host ones"
+      - "findRewindTarget() answers null when there is no user message to rewind to"
+      - "ContextWindow.rewind() trims the window and its parallel arrays to a prefix"
+      - "ContextWindow.rewind() keeps a journal chunk a compaction already summarised away"
+      - "ContextWindow.rewind() clamps a target past the end and a negative one"
+      - "/undo rewinds to the last user message and hands it back"
+      - "/undo refuses an argument, a front end with no window and an empty conversation"
+      - "/undo ships in the default registry, so the user can type it"
+      - "/undo does not run while a turn is in flight, because it changes the conversation"
+  - path: tests/commands.test.js
+    cases:
+      - "the default registry ships /work, /new, /sessions, /upgrade, /usage, /compact, /skins, /task, /ref, /undo and /help, and /help lists them"

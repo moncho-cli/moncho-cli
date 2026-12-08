@@ -33,7 +33,8 @@ export class ContextWindow {
   #chunks = [];
   // Every chunk the conversation ever held, appended once and never trimmed by a
   // compaction: the *uncompacted* history (task-backlog: "save a conversation.json …
-  // the uncompacted version and has all the chunks all the way back").
+  // the uncompacted version and has all the chunks all the way back"). Only a rewind
+  // takes a chunk back out of it, because a rewind means the turn did not happen.
   #journal = [];
   // The append time of each chunk in `#chunks`, index-aligned and never on the chunk
   // itself (utils/chunk-stamps.js): the chunks are what the provider is sent verbatim,
@@ -95,8 +96,14 @@ export class ContextWindow {
    * summarised away is still part of what the conversation *was*, and losing it is
    * losing the only verbatim record of that stretch of work. The journal is therefore
    * append-only: `add()`/`addMany()` write to both, `compact()` touches only the
-   * window, and `clear()` is the one operation that empties both, because it means
-   * the conversation itself is gone.
+   * window, and `clear()` empties both because it means the conversation itself is
+   * gone.
+   *
+   * `rewind()` is the second operation that touches both, and it is not an exception
+   * to the rule but the same rule read the other way: a rewind says the last turn did
+   * not happen, so the record must not go on holding it. A chunk a compaction had
+   * already summarised away is *not* in the window and is therefore never dropped —
+   * the summary standing for it stays.
    */
   get journal() {
     return this.#journal;
@@ -237,6 +244,54 @@ export class ContextWindow {
     // the one a compaction never rebuilds.
     this.#journalMeta = normalizeMeta(Array.isArray(meta) ? meta : [], this.#journal.length);
     return this.#chunks.length;
+  }
+
+  /**
+   * Rewind the conversation to its first `length` chunks — the `/undo` seam.
+   *
+   * The window is the conversation, so this is the one operation that *takes a turn
+   * back*: the chunks from `length` on are dropped from `chunks` and from the journal
+   * alike, and the marks and the item attributions are trimmed with them so the three
+   * parallel arrays stay index-aligned. It is deliberately not a compaction (which
+   * summarises and keeps) and not a `clear()` (which means the conversation is gone):
+   * a rewind means the last turn did not happen, and the record must agree.
+   *
+   * The journal is trimmed **by identity**, not by index, and that is what makes it
+   * safe around a compaction: the journal and the window hold the *same objects*
+   * (`add()` pushes one object into both), but they are not the same list once a
+   * compaction has replaced the older share with one summary chunk. Dropping the
+   * objects that are leaving the window leaves every journal-only chunk — the ones a
+   * compaction already summarised — exactly where it was.
+   *
+   * `length` is clamped to the window, so a target past the end drops nothing and a
+   * negative one drops everything. Nothing else is touched: the tracking pair is the
+   * checklist's business, and the model-call pulse counts calls that were really
+   * spent, so a rewind resets neither.
+   *
+   * @param {number} length how many chunks to keep, from the front
+   * @returns {any[]} the chunks that were dropped, in the order they were said
+   */
+  rewind(length) {
+    const keep = Math.max(0, Math.min(Math.trunc(Number(length) || 0), this.#chunks.length));
+    if (keep >= this.#chunks.length) return [];
+
+    const dropped = this.#chunks.slice(keep);
+    this.#chunks = this.#chunks.slice(0, keep);
+    this.#stamps = this.#stamps.slice(0, keep);
+    this.#items = this.#items.slice(0, keep);
+
+    const gone = new Set(dropped);
+    const journal = [];
+    const meta = [];
+    this.#journal.forEach((chunk, index) => {
+      if (gone.has(chunk)) return;
+      journal.push(chunk);
+      meta.push(this.#journalMeta[index]);
+    });
+    this.#journal = journal;
+    this.#journalMeta = meta;
+
+    return dropped;
   }
 
   clear() {

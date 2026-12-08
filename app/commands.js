@@ -10,6 +10,7 @@ import { newCommand } from './new-command.js';
 import { upgradeCommand } from './upgrade-command.js';
 import { taskCommand } from './task-command.js';
 import { refCommand } from './ref-command.js';
+import { undoCommand } from './undo-command.js';
 
 /**
  * Slash commands: the iterable registry behind `/sessions` (task.md item 4).
@@ -99,6 +100,7 @@ export function createDefaultCommands() {
   registry.register(usageCommand());
   registry.register(compactCommand());
   registry.register(skinsCommand());
+  registry.register(undoCommand());
   registry.register(helpCommand(registry));
   return registry;
 }

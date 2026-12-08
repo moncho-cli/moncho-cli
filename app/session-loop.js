@@ -271,6 +271,30 @@ export async function handleCommand(input, {
     return true;
   }
 
+  if (result.ok && result.code === 'UNDONE') {
+    // `/undo` rewound the window to the user's last message (`docs/interface/undo`). The
+    // command moved the window; the *view* is the host's, exactly as it is for a resume:
+    // the transcript is replaced from the chunks that are left, so the abandoned turn is
+    // gone from the screen as well as from the context, and the meter is repainted from
+    // the smaller window.
+    const chunks = manager?.chunks || [];
+    const stamps = manager?.contextWindow?.stamps || [];
+    if (typeof tui?.reload === 'function') tui.reload(chunks, { stamps });
+    else reloadConversation(chunks, { log, stamps });
+    for (const line of formatCommandResult(result)) log(line);
+    if (typeof tui?.setTokens === 'function') tui.setTokens(manager?.contextWindow?.usage());
+    // The message goes back where it came from: the input box, armed so the caret is live
+    // on it. A front end without a box (the line CLI) prints it instead, so the text is
+    // never lost — the user can still copy it and send it again.
+    const filled = typeof tui?.fillPrompt === 'function' && tui.fillPrompt(result.prompt);
+    if (!filled && result.prompt) {
+      log('');
+      log('[Undo] your last message, ready to send again:');
+      for (const line of String(result.prompt).split('\n')) log(`> ${line}`);
+    }
+    return true;
+  }
+
   for (const line of formatCommandResult(result)) log(line);
   return true;
 }

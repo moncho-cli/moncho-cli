@@ -305,6 +305,24 @@ export function createTuiSurface({
     get promptHistory() {
       return promptInput.history;
     },
+    /**
+     * Put `text` in the input box and arm it, so the caret is live on it.
+     *
+     * This is how a command hands something back to the user to edit — `/undo`
+     * rewinds to the last message and puts it here (`docs/interface/undo`). It goes
+     * through the editing seam, never the widget's own value, so the caret, the
+     * one-line window and the slash popup all learn about the text; `arm()` then
+     * focuses the box and starts its read cycle, which is what makes the text
+     * editable at once instead of only after the next prompt is asked.
+     *
+     * Returns false when there is no box to fill (a front end without one).
+     */
+    fillPrompt: (text) => {
+      if (typeof promptInput.keys?.setValue !== 'function') return false;
+      promptInput.keys.setValue(text);
+      promptInput.arm();
+      return true;
+    },
     /** The editing seam itself, for callers that need the editor or the walk. */
     get promptKeys() {
       return promptInput.keys;

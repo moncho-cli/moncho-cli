@@ -104,6 +104,11 @@ registry and the commands that ship with it; the implementation is linked below.
 - **`/ref [<id>] [--force]`** (alias `/refer`) — carry a previous session's tracking pair
   into this one (`docs/interface/session-ref`). A bare `/ref` opens the session picker; a
   port without `--force` asks first, because the current pair always exists.
+- **`/undo`** — take the last turn back (`docs/interface/undo`): it removes the
+  conversation from the user's last message onwards and puts that message back in the
+  input box, so the second attempt costs an edit rather than a retype. It rewinds to the
+  last message the **person** wrote, never one the host wrote, and it is refused mid-turn
+  because it changes the conversation.
 - **`/help`** — the command list, derived from the registry itself.
 
 The host branch that answers a `NEW_SESSION` result lives in `app/session-loop.js`
@@ -133,7 +138,7 @@ Each front end renders it its own way:
 ## See also
 
 - Implementation: `app/commands.js`, `app/new-command.js`, `app/compact-command.js`,
-  `app/picker.js`, `app/tui-modal.js`, `app/cli.js`, `main.js`
+  `app/undo-command.js`, `app/picker.js`, `app/tui-modal.js`, `app/cli.js`, `main.js`
 - Spec of the numbers `/usage` prints: `docs/context/model-usage`
 - Spec of the stored sessions: `docs/runtime/session-store`
 - Spec of the reload after a resume: `docs/interface/session-replay`

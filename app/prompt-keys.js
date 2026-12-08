@@ -260,6 +260,22 @@ export function createPromptKeys({
       return true;
     },
     /**
+     * Replace the whole box with `text`, through the editor and out through
+     * `publish()`, so the caret, the window, the hint and the popup all learn about it
+     * exactly as they would from a keystroke. `write()` inserts at the caret; this is
+     * the whole-value write a command needs — `/undo` puts the message it rewound to
+     * back in the box — and it is the same path `complete()` takes.
+     *
+     * The caret lands after the last character, which is where the user goes on to edit
+     * the message they just got back.
+     */
+    setValue(text) {
+      if (closed) return false;
+      editor.setValue(String(text ?? ''));
+      publish();
+      return true;
+    },
+    /**
      * Tab while the popup is open: complete the highlighted command's name into the box
      * and leave the caret after the space it adds, so arguments can be typed next.
      * Returns true when it took the key, which is what tells `app/tui-keys.js` not to

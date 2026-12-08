@@ -119,3 +119,4 @@ specs:
   - protocol/nudelblase-assets
   - protocol/nudelblase-activity
   - protocol/nudelblase-query
+  - interface/undo
