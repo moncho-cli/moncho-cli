@@ -39,7 +39,7 @@ import { writeActivity } from './utils/nudelblase-activity.js';
 import { createCollapseNotifier } from './app/collapse-notice.js';
 import {
   CONTEXT_MAX_LENGTH_OVERRIDE, BASE_URL, API_KEY, MODEL, describeModel,
-  APPROACH_MAX_REFUSALS, EMPTY_REPLY_MAX,
+  APPROACH_MAX_REFUSALS, APPROACH_GRACE_ROUNDS, EMPTY_REPLY_MAX,
   NUDELBLASE_PORT, NUDELBLASE_TOKEN, NUDELBLASE_HOST,
 } from './config/constants.js';
 import { createNudelblaseHost } from './app/nudelblase-host.js';
@@ -257,11 +257,15 @@ async function main() {
     // touching anything. The mode is read live, so a Tab mid-turn bites at once.
     toolGate: gateForMode({ getMode: () => ({ mode: sessionMode.mode, work: sessionMode.work }) }),
     // The approach rule (docs/agent/approach-gate): the stated approach seeds the turn —
-    // one short statement of intent, then as much work as the task needs. The bound is
-    // what keeps a model that will not speak from deadlocking the turn — after this many
-    // refusals the batch runs and the skip is announced — and it comes from
-    // `APPROACH_MAX_REFUSALS`.
+    // one short statement of intent, then as much work as the task needs. The rule is
+    // forgiving as well as deterministic: a seedless batch of readers runs, and once
+    // `APPROACH_GRACE_ROUNDS` of them have passed the host asks for the intent with a
+    // deterministic prompt instead of refusing. The refusal is kept for the case it was
+    // built for — a seedless batch that would mutate something — and the bound is what
+    // keeps a model that will not speak from deadlocking the turn: after this many
+    // refusals the batch runs and the skip is announced. Both come from the environment.
     approachMaxRefusals: APPROACH_MAX_REFUSALS,
+    approachGraceRounds: APPROACH_GRACE_ROUNDS,
     // The empty-reply rule (docs/agent/empty-reply): an answer with no text and no tool call
     // answers nothing, so it must not end the turn silently. The bound is what keeps a model
     // that will not answer from looping forever — after this many re-asks the blank answer is

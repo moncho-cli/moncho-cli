@@ -14,20 +14,28 @@ summary: >
   policy as values — isApproachAnnouncement() (prose is the whole test), approachRefusal()
   (the shape the batch gate already understands), formatApproachRefusalLine() and
   needsApproach() (the bound, APPROACH_MAX_REFUSALS) — and app/turn-runner.js is the
-  enforcement: while the turn has no seed, a message whose calls carry no prose is refused
+  enforcement, and it is forgiving as well as deterministic: a seedless batch that would
+  mutate something (isMutatingBatch(), off MUTATING_TOOLS in app/mode-policy.js) is refused
   whole, every call still gets its one structured TOOL_REFUSED_BEFORE_APPROACH result
   chunk so the provider pairing stays balanced and the refusal lives in the context, the
   model is asked again through a transient notice, and after the bound the batch runs with
-  APPROACH_SKIPPED_NOTICE said once so the turn can never be starved. The seed latches:
-  once a message has carried real prose the loop stops refusing, so the batches that follow
-  need no prose of their own. The tool list stays advertised throughout: the point is not
-  to hide the tools, it is to have the seed say what they are for. The prose that satisfies
-  the rule rides the same assistant chunk as the calls it introduces, so it is in the
-  model's context and in the reader's transcript, and app/tool-batch.js prints it before
-  the calls while app/session-replay.js replays it in the same place.
+  APPROACH_SKIPPED_NOTICE said once so the turn can never be starved. A seedless batch of
+  readers is not refused — an agent that opens by reading the board it was handed is
+  orienting, not acting — so it runs and the turn counts a seedless round; once
+  needsApproachAsk() says the grace (APPROACH_GRACE_ROUNDS, default 2) is spent, the host
+  asks for the intent with a deterministic user chunk (APPROACH_INSTRUCTION) instead of
+  refusing, once per turn. The seed latches: once a message has carried real prose the loop
+  stops refusing, so the batches that follow need no prose of their own. The tool list
+  stays advertised throughout: the point is not to hide the tools, it is to have the seed
+  say what they are for. The prose that satisfies the rule rides the same assistant chunk
+  as the calls it introduces, so it is in the model's context and in the reader's
+  transcript, and app/tool-batch.js prints it before the calls while app/session-replay.js
+  replays it in the same place.
 code:
   - path: app/approach-gate.js
-    symbols: [APPROACH_REFUSAL_CODE, APPROACH_REFUSAL_REASON, APPROACH_REFUSAL_GUIDANCE, APPROACH_REQUIRED_NOTICE, APPROACH_SKIPPED_NOTICE, isApproachAnnouncement, approachRefusal, formatApproachRefusalLine, needsApproach]
+    symbols: [APPROACH_REFUSAL_CODE, APPROACH_REFUSAL_REASON, APPROACH_REFUSAL_GUIDANCE, APPROACH_REQUIRED_NOTICE, APPROACH_SKIPPED_NOTICE, APPROACH_ASKED_CODE, APPROACH_ASKED_NOTICE, APPROACH_INSTRUCTION, isApproachAnnouncement, isMutatingBatch, approachRefusal, formatApproachRefusalLine, needsApproach, needsApproachAsk]
+  - path: app/mode-policy.js
+    symbols: [MUTATING_TOOLS]
   - path: app/turn-runner.js
     symbols: [runTurn, isAbortFailure]
   - path: app/tool-batch.js
@@ -37,7 +45,7 @@ code:
   - path: app/session-replay.js
     symbols: [replayChunks, renderReplay, reloadConversation]
   - path: config/constants.js
-    symbols: [APPROACH_MAX_REFUSALS]
+    symbols: [APPROACH_MAX_REFUSALS, APPROACH_GRACE_ROUNDS]
   - path: main.js
     symbols: [main]
 tests:
@@ -47,6 +55,8 @@ tests:
       - "the seed is written once, and the batches after it grow from it unannounced"
       - "the bound is spent and the batch runs, with the skip said once"
       - "a session that declares no bound is not policed at all"
+      - "a seedless batch of readers runs, and the host asks for the intent once the grace is spent"
+      - "a seedless batch that would write is still refused whole, grace or no grace"
       - "the refused batch still owes the provider one result per call"
       - "the stated prose rides the assistant chunk next to the calls"
       - "a batch with no prose keeps the chunk shape every session already holds"

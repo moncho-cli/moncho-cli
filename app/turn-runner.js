@@ -38,11 +38,16 @@
 import { logEvent } from '../utils/logger.js';
 import { announceProse } from './manager-hooks.js';
 import {
+  APPROACH_ASKED_CODE,
+  APPROACH_ASKED_NOTICE,
+  APPROACH_INSTRUCTION,
   APPROACH_REQUIRED_NOTICE,
   APPROACH_SKIPPED_NOTICE,
   approachRefusal,
   isApproachAnnouncement,
+  isMutatingBatch,
   needsApproach,
+  needsApproachAsk,
 } from './approach-gate.js';
 import {
   EMPTY_REPLY_CODE,
@@ -151,10 +156,22 @@ export async function runTurn(session, userInput) {
   // has already been refused for arriving before that. A session that declares no bound
   // (`approachMaxRefusals`) is not policed at all, which is what keeps a stub session —
   // and any older wiring — behaving exactly as it did.
+  //
+  // The rule is forgiving as well as deterministic, and the two halves are split by what a
+  // batch would *do*. A seedless batch that would **mutate** something is refused whole,
+  // bounded by `approachMaxRefusals` — that is the case the rule was built for, a turn that
+  // opens with a write and never explains itself. A seedless batch of **readers** runs: an
+  // agent that opens by reading the board it was handed is orienting, not acting. It counts
+  // a *seedless round*, and once `approachGraceRounds` of them have passed the host asks for
+  // the intent with a deterministic `user` chunk (`APPROACH_INSTRUCTION`) instead of
+  // refusing — the ask is what makes the approach stated early rather than never.
   const approachMax = Number(session.approachMaxRefusals) || 0;
+  const approachGrace = Number(session.approachGraceRounds) || 0;
   let addressed = false;
   let approachRefusals = 0;
   let skipAnnounced = false;
+  let seedlessRounds = 0;
+  let approachAsked = false;
   // The empty-reply guard (docs/agent/empty-reply). An answer with no text and no tool call
   // answers nothing, so it must not close the turn: `emptyReplies` counts how many blank
   // answers this turn has already been re-asked for. A session that declares no bound is not
@@ -197,6 +214,8 @@ export async function runTurn(session, userInput) {
         addressed = false;
         approachRefusals = 0;
         skipAnnounced = false;
+        seedlessRounds = 0;
+        approachAsked = false;
         // A steer is a new demand, so the empty-reply guard gets a fresh budget too: the
         // model was asked something new, and it is owed the same room to answer it.
         emptyReplies = 0;
@@ -256,7 +275,10 @@ export async function runTurn(session, userInput) {
         // once a message has carried it, every later batch of the turn is ordinary.
         const prose = isApproachAnnouncement(data.message.content) ? data.message.content : null;
         if (prose) addressed = true;
-        if (!addressed && approachMax > 0) {
+        // The refusal is kept for the case it was built for: a seedless batch that would
+        // *mutate* something. A batch of readers is not refused — it runs, and the grace
+        // below is what asks for the intent.
+        if (!addressed && approachMax > 0 && isMutatingBatch(data.message.tool_calls)) {
           if (needsApproach({ announced: false, refusals: approachRefusals, max: approachMax })) {
             approachRefusals += 1;
             logEvent('info', 'approach', 'refusing a batch: the turn has no stated approach', {
@@ -290,6 +312,28 @@ export async function runTurn(session, userInput) {
         if (wantsCompaction) {
           const forced = await session.maybeCompact(signal, { force: true, reason: 'tool-request' });
           if (forced?.compacted) session.resetPulse('compaction');
+        }
+
+        // The forgiving half of the rule: a seedless batch that *ran* counts a round, and
+        // once the grace is spent the host asks for the intent rather than refusing. The
+        // ask is a `user` chunk, so the very next request carries it — that is the
+        // difference between a rule the model is told about and one that changes its next
+        // answer. It is asked **once per turn** (`approachAsked`): a model that answers it
+        // and then runs more tools has written its seed, and the turn grows from it.
+        if (!addressed && approachGrace > 0) {
+          seedlessRounds += 1;
+          if (needsApproachAsk({ seedlessRounds, grace: approachGrace, asked: approachAsked })) {
+            approachAsked = true;
+            logEvent('info', 'approach', 'asking for the intent: the turn has run seedless rounds', {
+              seedlessRounds,
+              grace: approachGrace,
+            });
+            session.notifyNotice('warn', APPROACH_ASKED_NOTICE, { code: APPROACH_ASKED_CODE });
+            session.contextWindow.add({ role: 'user', content: APPROACH_INSTRUCTION });
+            echo('user', APPROACH_INSTRUCTION);
+            session.notifyChunksChanged?.('approach-asked');
+            session.notifyContextChange();
+          }
         }
       } else {
         // The empty-reply guard (docs/agent/empty-reply): a message with no tool call and no

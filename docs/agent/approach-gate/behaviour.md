@@ -39,6 +39,27 @@ Pure values, so the rule is testable without a provider:
   palette's own `refusal` kind.
 - `needsApproach({ announced, refusals, max })` is the **bound**.
 
+## Forgiving as well as deterministic
+
+The rule has two halves, and they are split by what a batch would **do**:
+
+- A seedless batch that would **mutate** something (`isMutatingBatch()`, off
+  `MUTATING_TOOLS` in `app/mode-policy.js`) is refused **whole**. That is the case the rule
+  was built for — a turn that opens with a write and never explains itself — and
+  `needsApproach()` bounds the refusal so a stubborn model cannot deadlock the turn.
+- A seedless batch of **readers** is *not* refused. An agent that opens by reading the
+  board it was handed is orienting, not acting, and refusing it costs a round trip to say
+  nothing. It runs, and the turn counts a **seedless round**; once
+  `needsApproachAsk({ seedlessRounds, grace, asked })` says the grace
+  (`APPROACH_GRACE_ROUNDS`, default **2**) is spent, the host asks for the intent with a
+  deterministic `user` chunk (`APPROACH_INSTRUCTION`) instead of refusing — a prompt the
+  model answers in its next message, which is the seed. The ask is **once per turn**
+  (`asked`), because a model that answers it and then runs more tools has written its seed.
+
+`MUTATING_TOOLS` is **derived** from the writer and tracking families, so a tool added to
+one of them is covered the moment it exists. The board tools are deliberately not in it:
+`attach_asset` writes the *board*, not the project tree.
+
 ## The enforcement: `app/turn-runner.js`
 
 The loop reads the assistant message it just received, and remembers one thing: whether

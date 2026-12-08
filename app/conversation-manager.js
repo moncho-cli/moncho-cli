@@ -100,9 +100,17 @@ export class ConversationManager {
     // addressed the user (`docs/agent/approach-gate`). The rule is read by the turn
     // loop; `0` — the default — leaves a session unpoliced, which is what keeps every
     // existing wiring and stub session behaving exactly as it did.
-    this.approachMaxRefusals = Number.isFinite(options.approachMaxRefusals)
-      ? Math.max(0, Math.floor(options.approachMaxRefusals))
-      : 0;
+  this.approachMaxRefusals = Number.isFinite(options.approachMaxRefusals)
+    ? Math.max(0, Math.floor(options.approachMaxRefusals))
+    : 0;
+  // How many rounds of tool calls one turn may run with no stated approach before the host
+  // asks for the intent (`docs/agent/approach-gate`). This is the forgiving half of the
+  // rule: a seedless batch of readers runs, and the ask is what makes the approach stated
+  // early rather than never. `0` — the default — leaves a session unpoliced, exactly like
+  // `approachMaxRefusals`.
+  this.approachGraceRounds = Number.isFinite(options.approachGraceRounds)
+    ? Math.max(0, Math.floor(options.approachGraceRounds))
+    : 0;
     // How many times one turn may be re-asked after an assistant message that carried no
     // text and no tool call, before the turn is allowed to end on it
     // (`docs/agent/empty-reply`). `0` — the default — leaves a session unpoliced.

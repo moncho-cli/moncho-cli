@@ -209,16 +209,16 @@ test('a steer is a new message, so the model owes it a seed of its own', async (
   // The first batch carries prose (the seed) and so is allowed through. A bare batch after
   // the injection must be refused *again*: the steer asked for something new, and
   // `docs/agent/approach-gate` makes a new user message a new seed to write. Without the
-  // re-arm, `addressed` would have stayed latched and the bare batch would have run.
+  // re-arm, `addressed` would have stayed latched and the bare batch would have run. The
+  // post-injection batch *writes*, which is the case the refusal is kept for.
   const { session, notices } = createSession(
     [
       toolCall('read_file', 'I will read the fixture first.'),
-      toolCall('read_file'),
+      toolCall('write_file'),
       { message: { content: 'done' } },
     ],
     { queued: ['now change direction'], overrides: { approachMaxRefusals: 2 } },
   );
-
   assert.deepEqual(await runTurn(session, 'start'), { ended: 'reply' });
 
   const required = notices.filter((notice) => notice.code === 'approach-required');

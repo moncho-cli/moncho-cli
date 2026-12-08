@@ -1,4 +1,5 @@
 import { formatRefusalLine } from './refusal-line.js';
+import { MUTATING_TOOLS } from './mode-policy.js';
 
 /**
  * The approach announcement: the rule that the prose seeding a turn comes with the calls
@@ -19,23 +20,31 @@ import { formatRefusalLine } from './refusal-line.js';
  * rule actionable and the defect visible.
  *
  * The deterministic half lives in `app/turn-runner.js`, which reads each assistant
- * message of a turn (`addressed`) and refuses a tool batch whose calls carry no prose
- * only while the turn has no seed. This module is the *policy* it reads, kept apart so the
- * rule, its wording and its bound are values instead of branches buried in the loop:
+ * message of a turn (`addressed`). This module is the *policy* it reads, kept apart so the
+ * rule, its wording and its bounds are values instead of branches buried in the loop.
+ *
+ * **The rule is forgiving as well as deterministic**, and the two halves are split by what
+ * a batch would *do*:
  *
  *  - `isApproachAnnouncement()` is the whole test — a message whose `content` is real
  *    prose carries the seed, and an empty or blank one asks for tools with what they are
  *    for left unsaid.
- *  - `approachRefusal()` is the structured body stored in each refused call's own
- *    `tool` chunk, so the provider's `tool_call_id` pairing stays balanced and the
- *    model is told *what* to answer instead.
- *  - `needsApproach()` is the bound. A refusal that could repeat forever would let a
- *    stubborn model deadlock the turn, so the host re-asks at most `max` times and then
- *    runs the batch, saying so (`APPROACH_SKIPPED_NOTICE`). The rule is enforced; the
- *    session never stalls.
+ *  - A seedless batch that would **mutate** something (`isMutatingBatch()`, off
+ *    `MUTATING_TOOLS`) is refused **whole**: that is the case the rule was built for, a
+ *    turn that opens with a write and never explains itself. `approachRefusal()` is the
+ *    structured body stored in each refused call's own `tool` chunk, so the provider's
+ *    `tool_call_id` pairing stays balanced and the model is told *what* to answer
+ *    instead; `needsApproach()` is its bound, because a refusal that could repeat forever
+ *    would let a stubborn model deadlock the turn.
+ *  - A seedless batch of **readers** is *not* refused. An agent that opens by reading the
+ *    board it was handed is orienting, not acting, and refusing it costs a round trip to
+ *    say nothing. It runs, and the turn counts a **seedless round**; once
+ *    `needsApproachAsk()` says the grace is spent, the host asks for the intent with a
+ *    deterministic `user` chunk (`APPROACH_INSTRUCTION`) rather than a refusal — a prompt
+ *    the model answers in its next message, which is the seed.
  *
- * The tool list stays **advertised** while this refuses: the point is not to hide the
- * tools, it is to have the seed say what they are for.
+ * The tool list stays **advertised** throughout: the point is not to hide the tools, it is
+ * to have the seed say what they are for.
  *
  * Pure: strings in, values out, no window, no provider, no terminal.
  *
@@ -67,6 +76,33 @@ export const APPROACH_REQUIRED_NOTICE =
 export const APPROACH_SKIPPED_NOTICE =
   'The model asked for tools with no stated approach again; running the batch anyway.';
 
+/** Stable result code the host's request for the intent carries, so the transcript can name it. */
+export const APPROACH_ASKED_CODE = 'APPROACH_REQUIRED';
+
+/**
+ * The notice shown when the grace is spent and the host asks for the intent.
+ *
+ * It is *news*, not history, so it floats over the transcript and expires
+ * (`docs/interface/notice-overlay`) — the durable half of the ask is the `user` chunk the
+ * model reads.
+ */
+export const APPROACH_ASKED_NOTICE =
+  'The turn has run tool calls without stating an approach: asking the model for the intent before it continues.';
+
+/**
+ * What the model is told when the grace is spent.
+ *
+ * It is a **host prompt**, not a refusal: it names the defect (tool calls ran with no
+ * stated approach) and the fix (say what was understood and what comes next, in the
+ * message that carries the next calls), and it is delivered as a `user` chunk so the very
+ * next request carries it. A refusal would stop the work; this asks for the sentence the
+ * work should have opened with, and the turn continues.
+ */
+export const APPROACH_INSTRUCTION =
+  'You have run tool calls without stating an approach. Before you continue, say in one or two '
+  + 'sentences what you understood and what the next operations are — in the same message as your '
+  + 'next calls. The rest of the turn grows from that seed and does not repeat it.';
+
 /**
  * True when an assistant message carries the turn's seed.
  *
@@ -75,6 +111,29 @@ export const APPROACH_SKIPPED_NOTICE =
  */
 export function isApproachAnnouncement(content) {
   return typeof content === 'string' && content.trim() !== '';
+}
+
+/** The name a call names, from either accepted call shape. */
+function callName(call) {
+  return String(call?.name ?? call?.function?.name ?? '');
+}
+
+/**
+ * Whether a batch would change something **durable**, and so may not run before the turn has
+ * said what it is doing.
+ *
+ * The set is `MUTATING_TOOLS` (`app/mode-policy.js`), derived from the writer and tracking
+ * families so a tool added to either is covered the moment it exists. A batch is mutating
+ * when **any** of its calls is: one write in a batch of reads is still a write, and the
+ * refusal is whole-batch anyway.
+ *
+ * A batch that cannot be read as a list of calls is *not* mutating: the caller only reaches
+ * here with a real `tool_calls` array, and answering `false` for a shape it does not
+ * recognise keeps the rule from refusing something it never understood.
+ */
+export function isMutatingBatch(calls) {
+  if (!Array.isArray(calls)) return false;
+  return calls.some((call) => MUTATING_TOOLS.includes(callName(call)));
 }
 
 /**
@@ -110,4 +169,27 @@ export function needsApproach({ announced = false, refusals = 0, max = 0 } = {})
   if (announced) return false;
   const limit = Number.isFinite(max) && max >= 0 ? Math.floor(max) : 0;
   return refusals < limit;
+}
+
+/**
+ * Whether the host must now **ask** for the intent, instead of refusing.
+ *
+ * This is the forgiving half's bound, and it is a *grace* rather than a refusal count: the
+ * turn is allowed `grace` rounds of tool calls with no stated approach — enough to read the
+ * board it was handed, grep, hint — and the ask lands once the grace is spent. Asking is
+ * idempotent per turn (`asked`), because a model that answers the ask and then runs more
+ * tools must not be asked again: the seed is written once and the turn grows from it.
+ *
+ * `grace: 0` means the caller declares no grace at all, so nothing is asked — the same
+ * shape `needsApproach({ max: 0 })` has, and for the same reason: a session that declares
+ * no bound is not policed.
+ *
+ * @param {{seedlessRounds?: number, grace?: number, asked?: boolean}} [state]
+ *   `seedlessRounds` how many tool batches this turn has run with no stated approach,
+ *   `grace` how many it may run before the host asks, `asked` whether it already has.
+ */
+export function needsApproachAsk({ seedlessRounds = 0, grace = 0, asked = false } = {}) {
+  if (asked) return false;
+  const limit = Number.isFinite(grace) && grace >= 0 ? Math.floor(grace) : 0;
+  return seedlessRounds >= limit;
 }

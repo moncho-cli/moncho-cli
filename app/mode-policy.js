@@ -146,6 +146,21 @@ export const WRITER_TOOLS = Object.freeze([
   ...SCOPED_WRITER_TOOLS, ...DESIGN_WRITER_TOOLS, ...SHELL_TOOLS, ...DESTRUCTIVE_TOOLS,
 ]);
 
+/**
+ * Every tool that changes something **durable**, which is the set the approach rule refuses
+ * to run before the turn has said what it is doing (`docs/agent/approach-gate`).
+ *
+ * It is the writers plus the tracking tool, and it is **derived** rather than listed so the
+ * two cannot drift: a family added above is refused by the approach rule the moment it
+ * exists. `update_task` belongs here because it rewrites the tracking pair, which is a
+ * durable artifact the user reads — the same reason it is a writer in every other sense.
+ *
+ * The board tools (`NUDELBLASE_TOOLS`) are deliberately **not** here: `attach_asset` writes
+ * the *board*, not the project tree, and a bubble's board is its own channel rather than
+ * something a turn can damage before it explains itself.
+ */
+export const MUTATING_TOOLS = Object.freeze([...WRITER_TOOLS, ...TRACKING_TOOLS]);
+
 /** The name a call names, from either accepted call shape. */
 function callName(call) {
   return String(call?.name ?? call?.function?.name ?? '');

@@ -679,6 +679,22 @@ export const TOO_MANY_TOOL_CALLS = "TOO_MANY_TOOL_CALLS";
 export const APPROACH_MAX_REFUSALS = toPositiveInt(process.env.APPROACH_MAX_REFUSALS, 2);
 
 /**
+ * How many rounds of tool calls one turn may run with **no stated approach** before the host
+ * asks for the intent (docs/agent/approach-gate).
+ *
+ * This is the forgiving half of the rule. A seedless batch of *readers* is not refused — an
+ * agent that opens by reading the board it was handed is orienting, not acting — so the
+ * turn is allowed this many rounds to orient before the host asks, deterministically, for
+ * the sentence the turn should have opened with. Two rounds is the number the backlog names:
+ * enough to read the board, grep and hint, while still guaranteeing the approach is stated
+ * early rather than never.
+ *
+ * The refusal is kept for the case it was built for — a seedless batch that would *mutate*
+ * something — and `APPROACH_MAX_REFUSALS` bounds that one.
+ */
+export const APPROACH_GRACE_ROUNDS = toNonNegativeInt(process.env.APPROACH_GRACE_ROUNDS, 2);
+
+/**
  * How many times the work-mode loop guard re-asks the model before it lets the session
  * return to the keyboard (docs/agent/loop-guard). While `work:on` and `task.md` still has
  * unchecked items, a turn that stopped without saying it needs the user is re-prompted —

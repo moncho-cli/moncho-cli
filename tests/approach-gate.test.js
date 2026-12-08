@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  APPROACH_ASKED_CODE,
+  APPROACH_ASKED_NOTICE,
+  APPROACH_INSTRUCTION,
   APPROACH_REFUSAL_CODE,
   APPROACH_REQUIRED_NOTICE,
   APPROACH_SKIPPED_NOTICE,
@@ -72,8 +75,10 @@ function createSession(answers, overrides = {}) {
 
 test('a message whose calls carry no prose is refused whole, and the model is asked again', async () => {
   const { session, notices, batches } = createSession([
-    // The model names a tool without a word: this must not run.
-    { message: { content: null, tool_calls: [call('read_file', 'a'), call('grep', 'b')] } },
+    // The model names a tool without a word: this must not run. The calls *write*, which is
+    // the case the refusal is kept for (docs/agent/approach-gate): a turn that opens with a
+    // write and never explains itself.
+    { message: { content: null, tool_calls: [call('write_file', 'a'), call('edit_file', 'b')] } },
     // Told what to answer, it states its approach and calls the tool in the same message.
     { message: { content: 'I will read the fixture, then grep for the symbol.', tool_calls: [call('read_file', 'c')] } },
     { message: { content: 'Done.' } },
@@ -127,8 +132,8 @@ test('the seed is written once, and the batches after it grow from it unannounce
 });
 
 test('the bound is spent and the batch runs, with the skip said once', async () => {
-  // A model that never speaks: every answer is a bare call.
-  const stubborn = () => ({ message: { content: null, tool_calls: [call()] } });
+  // A model that never speaks: every answer is a bare call that would write.
+  const stubborn = () => ({ message: { content: null, tool_calls: [call('write_file')] } });
   const { session, notices, batches } = createSession(
     [stubborn(), stubborn(), stubborn(), stubborn(), { message: { content: 'Done.' } }],
     { approachMaxRefusals: 2 },
@@ -161,6 +166,62 @@ test('a session that declares no bound is not policed at all', async () => {
   assert.equal(batches.length, 1, 'the first batch runs straight away');
   assert.equal(batches[0].options.gate, undefined);
   assert.deepEqual(notices, [], 'no notice is raised where no rule applies');
+});
+
+test('a seedless batch of readers runs, and the host asks for the intent once the grace is spent', async () => {
+  // The forgiving half (docs/agent/approach-gate): an agent that opens by reading the board
+  // it was handed is orienting, not acting, so the batch runs. It counts a seedless round,
+  // and once the grace is spent the host asks for the intent with a deterministic `user`
+  // chunk — a prompt, not a refusal, so the work never stops.
+  const { session, notices, batches } = createSession(
+    [
+      { message: { content: null, tool_calls: [call('read_file', 'a')] } },
+      { message: { content: null, tool_calls: [call('grep', 'b')] } },
+      { message: { content: null, tool_calls: [call('blob', 'c')] } },
+      { message: { content: 'Read the board; here is what I will do next.' } },
+    ],
+    { approachMaxRefusals: 2, approachGraceRounds: 2 },
+  );
+
+  const result = await runTurn(session, 'look at the board');
+
+  assert.deepEqual(result, { ended: 'reply' });
+  assert.equal(batches.length, 3, 'every read batch ran: none was refused');
+  for (const batch of batches) {
+    assert.equal(batch.options.gate, undefined, 'a read batch is never refused for want of a seed');
+  }
+
+  // The ask lands once, after the grace, as a `user` chunk the next request carries.
+  const asked = notices.filter((notice) => notice.code === APPROACH_ASKED_CODE);
+  assert.equal(asked.length, 1, 'the host asked exactly once');
+  assert.equal(asked[0].text, APPROACH_ASKED_NOTICE);
+  const instruction = session.contextWindow.chunks.filter(
+    (chunk) => chunk.role === 'user' && chunk.content === APPROACH_INSTRUCTION,
+  );
+  assert.equal(instruction.length, 1, 'the ask is a chunk, so the model actually reads it');
+});
+
+test('a seedless batch that would write is still refused whole, grace or no grace', async () => {
+  // The refusal is kept for the case it was built for, and the grace does not soften it: a
+  // write before the turn has said what it is doing is refused whatever the round count.
+  const { session, notices, batches } = createSession(
+    [
+      { message: { content: null, tool_calls: [call('read_file', 'a')] } },
+      { message: { content: null, tool_calls: [call('write_file', 'b')] } },
+      { message: { content: 'Now I will write the file.' } },
+    ],
+    { approachMaxRefusals: 2, approachGraceRounds: 2 },
+  );
+
+  await runTurn(session, 'go');
+
+  assert.equal(batches[0].options.gate, undefined, 'the read batch ran');
+  assert.equal(batches[1].options.gate().code, APPROACH_REFUSAL_CODE, 'the write batch was refused');
+  assert.equal(
+    notices.filter((notice) => notice.code === 'approach-required').length,
+    1,
+    'and the model was told what to answer instead',
+  );
 });
 
 test('the refused batch still owes the provider one result per call', async () => {
@@ -238,7 +299,7 @@ test('the live manager enforces the rule end to end, and the refusal lands in it
   const { ConversationManager } = await import('../app/conversation-manager.js');
   const invoked = [];
   const answers = [
-    { message: { content: null, tool_calls: [call('read_file', 'a')] } },
+    { message: { content: null, tool_calls: [call('write_file', 'a')] } },
     { message: { content: 'Reading the fixture to see what it holds.', tool_calls: [call('read_file', 'b')] } },
     { message: { content: 'Done.' } },
   ];
@@ -253,7 +314,6 @@ test('the live manager enforces the rule end to end, and the refusal lands in it
   await manager.processInput('read the fixture');
 
   assert.deepEqual(invoked, ['read_file'], 'the tool ran only after the turn was addressed');
-
   // The refused call still owes the provider one result, and that result is in the window.
   const refused = manager.chunks.find((chunk) => chunk.role === 'tool' && chunk.tool_call_id === 'a');
   assert.ok(refused, 'the refusal is part of the context');
