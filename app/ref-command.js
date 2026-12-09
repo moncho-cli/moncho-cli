@@ -1,6 +1,7 @@
 import {
   listSessions, loadSession, describeSession, sessionTaskContent, sessionPlanContent,
 } from '../utils/session-store.js';
+import { hasBoard } from '../utils/nudelblase-store.js';
 import { writeTaskContent, writePlanContent, trackingPaths } from '../utils/tracking-store.js';
 import { notifyTrackingUpdate } from '../utils/host.js';
 import { canonicalizeTrackingFile, validateTrackingFile } from '../utils/tracking-format.js';
@@ -133,7 +134,12 @@ export function refCommand() {
             sessions: summaries,
           };
         }
-        const labels = summaries.map((entry) => describeSession(entry));
+        // The same painted rows `/sessions` uses (`app/session-row.js`), so the two pickers
+        // read alike: a front end that can paint gets the coloured, marked rows, and one that
+        // cannot (the line CLI) gets the plain ones.
+        const labels = summaries.map((entry) => (typeof ctx.paintRow === 'function'
+          ? ctx.paintRow(entry, { dir })
+          : describeSession(entry, undefined, { board: hasBoard(entry.id, { dir }) })));
         const index = await ctx.choose(labels, { title: 'Port from session' });
         if (index == null) return { ok: true, code: 'CANCELLED' };
         summary = summaries[Number(index)];

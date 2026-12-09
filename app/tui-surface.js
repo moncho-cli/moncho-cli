@@ -1,4 +1,5 @@
 import { createChooser } from './tui-modal.js';
+import { paintSessionRow } from './session-row.js';
 import { openContentModal } from './content-modal.js';
 import { activePalette, activeTokens } from './theme.js';
 import { logEvent } from '../utils/logger.js';
@@ -171,6 +172,15 @@ export function createTuiSurface({
      * the command registry's `choose(labels, { title })` expects.
      */
     choose: createChooser({ screen, inputBox, render: refresh }),
+    /**
+     * Paint one session picker row (`app/session-row.js`).
+     *
+     * The command registry builds the rows and this front end is the one that draws them, so
+     * the painter is handed over as a capability: `/sessions` paints a row only when the front
+     * end can, and the line CLI — which prints through `console.log` — gets the plain rows
+     * (`app/commands.js#sessionsCommand`).
+     */
+    paintRow: paintSessionRow,
     /**
      * Show documents read-only, in a modal (`app/content-modal.js`).
      *

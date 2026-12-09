@@ -310,6 +310,45 @@ test('copy mode mounts nothing at all, so there is nothing to shadow', () => {
   assert.ok(args.includes('GIT_OPTIONAL_LOCKS=0'));
 });
 
+test('the runner tells the agent which host path and branch it is for', () => {
+  // Inside the container the cwd is /app, so the window title would name the mount for every
+  // project; the runner mounted the host checkout, so it knows the real path — and the branch
+  // is not inferable from a path at all (docs/interface/session-title).
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moncho-origin-'));
+  const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf-8' });
+  git('init', '-q');
+  git('checkout', '-q', '-b', 'feature/x');
+
+  const { args } = runArgs('', { workspace: dir });
+  assert.ok(args.includes(`MONCHO_ORIGIN_PATH=${dir}`), `the host path travels, got:\n${args.join('\n')}`);
+  assert.ok(args.includes('MONCHO_BRANCH=feature/x'), `the branch travels, got:\n${args.join('\n')}`);
+});
+
+test('a branch with no commit yet is still named, and a detached HEAD names nothing', () => {
+  // The two states `rev-parse --abbrev-ref` gets wrong, which is why the runner reads
+  // `symbolic-ref` instead: a repository whose first commit has not happened yet has a branch
+  // with a name but no commit to point at, and `rev-parse` answers the literal `HEAD` there.
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'moncho-unborn-'));
+  const git = (...args) => spawnSync('git', args, { cwd: fresh, encoding: 'utf-8' });
+  git('init', '-q');
+  git('checkout', '-q', '-b', 'feature/x');
+
+  const unborn = runArgs('', { workspace: fresh }).args;
+  assert.ok(unborn.includes('MONCHO_BRANCH=feature/x'), `an unborn branch is still named, got:\n${unborn.join('\n')}`);
+  assert.ok(!unborn.includes('MONCHO_BRANCH=HEAD'), 'the literal HEAD is never painted as a branch');
+
+  // A detached HEAD is on no branch at all, so the label keeps its path half alone.
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'test');
+  fs.writeFileSync(path.join(fresh, 'a.txt'), 'one\n');
+  git('add', 'a.txt');
+  git('commit', '-qm', 'first');
+  git('checkout', '-q', '--detach', 'HEAD');
+
+  const detached = runArgs('', { workspace: fresh }).args;
+  assert.ok(detached.includes('MONCHO_BRANCH='), `no branch means an empty value, got:\n${detached.join('\n')}`);
+});
+
 test('every prompt source turns the tty off, and the arguments reach the agent verbatim', () => {
   // A headless run must not paint a screen into whatever captured its output, so the tty is
   // only granted when there is one *and* nobody is driving (`is_headless_run`). The three

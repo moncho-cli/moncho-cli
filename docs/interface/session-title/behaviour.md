@@ -6,7 +6,7 @@ conversation is about — and it appears in two places:
 
 - the **session picker** (`/sessions`), where a person picks a conversation by what it was
   about rather than by its timestamp;
-- the **terminal window title**, painted as `MNCH - <path-tail> | <title>`.
+- the **terminal window title**, painted as `MNCH - <path-tail>[:<branch>] | <title>`.
 
 ## Where the title comes from
 
@@ -49,10 +49,30 @@ agent's prompt would invite it to answer *as* the agent.
 
 ## The format
 
-`formatTerminalTitle()` composes `MNCH - <path-tail> | <title>`, and the two halves are
-independent: with no title the line is `MNCH - <path-tail>`, with no path tail it is
-`MNCH | <title>`, and with neither there is nothing to paint, so the answer is `null` and
+`formatTerminalTitle()` composes `MNCH - <path-tail>[:<branch>] | <title>`, and the two
+halves are independent: with no title the line is `MNCH - <path-tail>`, with no path tail it
+is `MNCH | <title>`, and with neither there is nothing to paint, so the answer is `null` and
 the caller leaves the title as it was rather than writing a bare `MNCH`.
+
+## The label names the checkout, not the mount
+
+The path half is the label `formatPathLabel()` composes from the path tail and the branch,
+and both facts come from **outside** the agent. Inside the container the working directory is
+always `/app` — the mount point — so `process.cwd()` would paint `MNCH - app | …` for every
+project on the machine. The runner mounted the host checkout, so it knows the real path, and
+the branch is not inferable from a path at all: it passes `MONCHO_ORIGIN_PATH` (the host path)
+and `MONCHO_BRANCH` (the checkout's HEAD) into the container, and `app/title-host.js` reads
+them through `utils/session-version.js#sessionOriginPath`/`sessionWorktree`.
+
+The branch is appended **only when there is one**, and the tail leads: the repository is what
+a person recognises at a glance, while the branch is what tells two windows on the same
+repository apart. A detached or unborn HEAD names no branch, so the label keeps its path half
+alone rather than a dangling `:` — and a run with no runner at all (`node main.js`) falls back
+to the cwd, which is then the truth.
+
+The same facts serve the model's own session block (`utils/session-context.js`), which states
+the branch only for a run in its own worktree: an ordinary run's block stays byte-identical,
+because it is constant for a session so a provider prompt cache keeps hitting.
 
 `parseTitleAnswer()` cleans the model's answer into a label: it takes the first non-blank
 line, strips surrounding quotes and backticks, drops a leading `Title:`/`Name:` label and a
@@ -74,6 +94,8 @@ before the field existed carries no title, and the picker row reads exactly as i
   provider call), `app/title-host.js` (the seam that ties the three sinks together),
   `app/session-recorder.js`, `utils/session-format.js`, `utils/session-store.js`,
   `app/tui-surface.js`, `app/session-loop.js`, `main.js`.
+- The runner facts the label is built from: `utils/session-version.js`,
+  `bin/lib/container.sh`, `start.sh`.
 - Spec of the stored sessions: `docs/runtime/session-store`
 - Spec of the picker: `docs/interface/commands`
 - Proof: `tests/session-title.test.js`

@@ -68,11 +68,15 @@ A model cannot infer a branch from a path, and a session that did not know anoth
 be editing the same repository would treat its tree as the only one. The runner created the
 worktree and knows the branch, so it passes both through `docker exec -e`
 (`MONCHO_WORKTREE`, `MONCHO_BRANCH`), and `utils/session-context.js#formatSessionBlock` states
-them in the session block.
+them in the session block. It also passes the **host** path of the worktree
+(`MONCHO_ORIGIN_PATH`), which is what lets the window title name the checkout rather than the
+container's `/app` (`docs/interface/session-title`).
 
 The line is **conditional**. The block is constant for a session precisely so a provider
 prompt cache keeps hitting, so an ordinary session's block must stay byte-identical — no
-empty line, no placeholder. `utils/session-version.js#sessionWorktree` reads the pair, and a
+empty line, no placeholder. The gate is the **worktree**, not the branch: the runner reports
+the branch for an ordinary run too (the window title names it), and "not on the main checkout"
+would be a lie there. `utils/session-version.js#sessionWorktree` reads the pair, and a
 blank or absent value means "no worktree".
 
 ## One container, joined rather than created

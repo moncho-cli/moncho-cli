@@ -12,8 +12,9 @@ import { resolveProjectPath } from './path-safety.js';
  *
  *  1. **it rewrites the pin**, so the conversation now belongs to the running build; and
  *  2. **it gives the session a current id**, so it sorts first in the listing and
- *     `--continue` finds it. Sessions sort newest-first *by id*, so a fresh id is the
- *     whole of "make this the latest" — no index, no extra field.
+ *     `--continue` finds it. A date-named id *is* the date the conversation started, which
+ *     is the key the listing sorts by (`utils/session-store.js#listSessions`), so a fresh id
+ *     is the whole of "make this the latest" — no index, no extra field.
  *
  * The folder is **renamed, not copied**. Everything a session owns is already inside
  * `agent/sessions/<id>/` — the record, the conversation log, the chunkpaction captures

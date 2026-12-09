@@ -12,7 +12,7 @@
  * `app/session-recorder.js` — kept apart so the wording, the parsing and the format are
  * unit tested without a provider, a screen or a session file.
  *
- * Three decisions live here:
+ * Four decisions live here:
  *
  *  - **the title is the model's, the format is ours.** The model is asked for a few
  *    words and nothing else; the `MNCH - <path-tail> | <title>` line is composed by
@@ -34,6 +34,9 @@ export const TITLE_MARKER = 'MNCH';
 /** What separates the marker and the path tail from the title: `MNCH - app | fix the bug`. */
 export const TITLE_SEPARATOR = ' - ';
 export const TITLE_PIPE = ' | ';
+
+/** What separates the path tail from the branch: `MNCH - app:main | fix the bug`. */
+export const TITLE_BRANCH_SEPARATOR = ':';
 
 /** How many characters a title may carry. A label, not a sentence. */
 export const TITLE_MAX_CHARS = 48;
@@ -113,18 +116,34 @@ export function pathTail(source) {
 }
 
 /**
- * The terminal title: `MNCH - <path-tail> | <title>`.
+ * The label the window carries for the checkout: the path tail, and the branch with it.
+ *
+ * `formatPathLabel({ pathTail: 'moncho-cli', branch: 'main' })` is `moncho-cli:main`. Either
+ * half alone is still a label, and a blank branch never leaves a dangling separator.
+ *
+ * @param {{pathTail?: string, branch?: string}} [facts]
+ * @returns {string} the label, or `''` when there is nothing to name
+ */
+export function formatPathLabel({ pathTail: tail = '', branch = '' } = {}) {
+  const path = String(tail ?? '').trim();
+  const name = String(branch ?? '').trim();
+  if (path && name) return `${path}${TITLE_BRANCH_SEPARATOR}${name}`;
+  return path || name;
+}
+
+/**
+ * The terminal title: `MNCH - <path-tail>[:<branch>] | <title>`.
  *
  * The two halves are independent and either may be missing: with no title the line is
  * `MNCH - <path-tail>`, and with no path tail it is `MNCH | <title>`. With neither there is
  * nothing to paint, so the answer is `null` and the caller leaves the title as it was
  * rather than writing a bare `MNCH`.
  */
-export function formatTerminalTitle({ title = null, pathTail: tail = '' } = {}) {
+export function formatTerminalTitle({ title = null, pathTail: tail = '', branch = '' } = {}) {
   const name = String(title ?? '').trim();
-  const path = String(tail ?? '').trim();
-  if (!name && !path) return null;
-  const head = path ? `${TITLE_MARKER}${TITLE_SEPARATOR}${path}` : TITLE_MARKER;
+  const label = formatPathLabel({ pathTail: tail, branch });
+  if (!name && !label) return null;
+  const head = label ? `${TITLE_MARKER}${TITLE_SEPARATOR}${label}` : TITLE_MARKER;
   return name ? `${head}${TITLE_PIPE}${name}` : head;
 }
 
@@ -151,7 +170,7 @@ export function firstUserMessage(chunks = []) {
  * Presentation only — it is never a chunk and never reaches the provider — so it is a
  * plain sentence a reader can skim, not a structured result.
  */
-export function formatTitleNotice({ title, pathTail: tail = '' } = {}) {
-  const line = formatTerminalTitle({ title, pathTail: tail });
+export function formatTitleNotice({ title, pathTail: tail = '', branch = '' } = {}) {
+  const line = formatTerminalTitle({ title, pathTail: tail, branch });
   return line ? `[Session] Title: ${line}` : null;
 }

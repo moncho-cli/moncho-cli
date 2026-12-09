@@ -40,13 +40,14 @@ const flush = async (rounds = 3) => {
 
 test('the palette names one colour per kind of conversation row', () => {
   // The eight *kinds* of row, each with its own colour. The palette also carries the
-  // chrome the renderer paints (frame, table, code, quote, bullet, heading) and the three
-  // tool families, because those are colours a skin must be able to move too
-  // (`app/paint-tags.js`, `docs/interface/skins`) — they are asserted separately below.
+  // chrome the renderer paints (frame, table, code, quote, bullet, heading), the three
+  // tool families, and the session picker row (title, date, board), because those are
+  // colours a skin must be able to move too (`app/paint-tags.js`, `docs/interface/skins`) —
+  // they are asserted separately below.
   assert.deepEqual(Object.keys(CONVERSATION_COLORS).sort(), [
-    'bullet', 'code', 'context', 'error', 'frame', 'heading', 'intent', 'notice',
-    'quote', 'refusal', 'stamp', 'table', 'tool', 'toolBash', 'toolRead', 'toolWrite',
-    'tracking', 'user',
+    'board', 'bullet', 'code', 'context', 'date', 'error', 'frame', 'heading', 'intent',
+    'notice', 'quote', 'refusal', 'stamp', 'table', 'title', 'tool', 'toolBash', 'toolRead',
+    'toolWrite', 'tracking', 'user',
   ]);
   for (const [kind, color] of Object.entries(CONVERSATION_COLORS)) {
     // blessed tag colours are hyphenated names ('bright-blue'), never hex

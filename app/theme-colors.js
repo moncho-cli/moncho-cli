@@ -62,3 +62,28 @@ export function colorizeStamp(stamp) {
   const color = CONVERSATION_COLORS.stamp;
   return `${fgTag(color, body)} `;
 }
+
+/**
+ * The shorthand title of a conversation, in the session picker: its own colour and bold, so
+ * the thing a person picks a conversation **by** stands out ahead of the timestamp it is
+ * stored under (`docs/interface/session-title`).
+ */
+export function colorizeSessionTitle(text) {
+  return fgTag(CONVERSATION_COLORS.title, `{bold}${String(text ?? '')}{/bold}`);
+}
+
+/**
+ * The date a conversation was written, in the session picker: its own colour and bold, so the
+ * second thing a reader looks for is legible without hunting for it in the row.
+ */
+export function colorizeSessionDate(text) {
+  return fgTag(CONVERSATION_COLORS.date, `{bold}${String(text ?? '')}{/bold}`);
+}
+
+/**
+ * The badge a board-driven conversation carries in the picker: bold and in its own colour, so
+ * a nudelblase's conversation is recognisable as one at a glance (`utils/nudelblase-store.js`).
+ */
+export function colorizeBoardBadge(text) {
+  return fgTag(CONVERSATION_COLORS.board, `{bold}${String(text ?? '')}{/bold}`);
+}

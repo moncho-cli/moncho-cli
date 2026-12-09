@@ -8,6 +8,7 @@ import {
   buildTitleMessages,
   parseTitleAnswer,
   pathTail,
+  formatPathLabel,
   formatTerminalTitle,
   formatTitleNotice,
   firstUserMessage,
@@ -77,15 +78,39 @@ test('pathTail() takes the last segment, and never a bare separator', () => {
   assert.equal(pathTail(''), '');
 });
 
-test('formatTerminalTitle() composes MNCH - path | title, and degrades honestly', () => {
+test('formatTerminalTitle() composes MNCH - path[:branch] | title, and degrades honestly', () => {
   assert.equal(
     formatTerminalTitle({ title: 'fix the paste bug', pathTail: 'moncho-cli' }),
     `${TITLE_MARKER} - moncho-cli | fix the paste bug`,
   );
+  assert.equal(
+    formatTerminalTitle({ title: 'fix the paste bug', pathTail: 'moncho-cli', branch: 'main' }),
+    `${TITLE_MARKER} - moncho-cli:main | fix the paste bug`,
+    'the branch rides the path half, not the title half',
+  );
   assert.equal(formatTerminalTitle({ title: 'fix it', pathTail: '' }), `${TITLE_MARKER} | fix it`);
+  assert.equal(
+    formatTerminalTitle({ title: 'fix it', pathTail: '', branch: 'main' }),
+    `${TITLE_MARKER} - main | fix it`,
+    'a branch with no tail is still a label',
+  );
   assert.equal(formatTerminalTitle({ title: null, pathTail: 'moncho-cli' }), `${TITLE_MARKER} - moncho-cli`);
   assert.equal(formatTerminalTitle({ title: null, pathTail: '' }), null, 'nothing to paint is null, not a bare MNCH');
   assert.equal(formatTitleNotice({ title: 'fix it', pathTail: 'repo' }), `[Session] Title: ${TITLE_MARKER} - repo | fix it`);
+  assert.equal(
+    formatTitleNotice({ title: 'fix it', pathTail: 'repo', branch: 'main' }),
+    `[Session] Title: ${TITLE_MARKER} - repo:main | fix it`,
+  );
+});
+
+test('formatPathLabel() composes the tail and the branch, and names either one alone', () => {
+  assert.equal(formatPathLabel({ pathTail: 'moncho-cli', branch: 'main' }), 'moncho-cli:main');
+  assert.equal(formatPathLabel({ pathTail: 'moncho-cli' }), 'moncho-cli', 'no branch, no separator');
+  assert.equal(formatPathLabel({ branch: 'moncho/s1' }), 'moncho/s1', 'a branch with no tail is still a label');
+  // A detached or unborn HEAD names no branch, so a blank one must not leave a dangling `:`.
+  assert.equal(formatPathLabel({ pathTail: 'repo', branch: '  ' }), 'repo');
+  assert.equal(formatPathLabel({ pathTail: '', branch: '' }), '');
+  assert.equal(formatPathLabel(), '', 'no facts at all names nothing');
 });
 
 test('firstUserMessage() takes the first user chunk with real text', () => {
@@ -172,6 +197,42 @@ test('the recorder holds the title, writes it on every save, and clears it on ro
   }
 });
 
+test('the title host names the host path and branch the runner reports, not the container cwd', async () => {
+  const applied = [];
+  const host = createTitleHost({
+    makeTitle: async () => 'fix the paste bug',
+    sessions: { id: 'h1', title: null, setTitle: () => {} },
+    setTerminalTitle: (line) => applied.push(line),
+    // Inside the container the cwd is the mount point, which names nothing.
+    cwd: '/app',
+    originPath: '/home/me/moncho-cli',
+    branch: 'main',
+  });
+
+  host.maybeTitle([{ role: 'user', content: 'the paste bug' }]);
+  await flush();
+  await flush();
+  assert.ok(
+    applied.includes('MNCH - moncho-cli:main | fix the paste bug'),
+    `the window names the checkout and branch, got ${JSON.stringify(applied)}`,
+  );
+
+  // With no runner facts the cwd is the truth, and no branch means no separator.
+  const bare = [];
+  const plain = createTitleHost({
+    makeTitle: async () => 'a title',
+    sessions: { id: 'h2', title: null, setTitle: () => {} },
+    setTerminalTitle: (line) => bare.push(line),
+    cwd: '/work/repo',
+    originPath: null,
+    branch: null,
+  });
+  plain.maybeTitle([{ role: 'user', content: 'anything' }]);
+  await flush();
+  await flush();
+  assert.ok(bare.includes('MNCH - repo | a title'), `got ${JSON.stringify(bare)}`);
+});
+
 test('the title host names the conversation once, from the first message, and never blocks', async () => {
   const applied = [];
   const logged = [];
@@ -182,6 +243,8 @@ test('the title host names the conversation once, from the first message, and ne
     setTerminalTitle: (line) => applied.push(line),
     log: (line) => logged.push(line),
     cwd: '/work/moncho-cli',
+    originPath: null,
+    branch: null,
   });
 
   // The call is started and forgotten: the host returns before the title lands.
@@ -208,6 +271,8 @@ test('the title host adopts a resumed title without spending a call, and survive
     sessions: { id: 's2', title: 'the title it was written with', setTitle: (t) => applied.push(t) },
     setTerminalTitle: (line) => applied.push(line),
     cwd: '/work/repo',
+    originPath: null,
+    branch: null,
   });
   resumed.maybeTitle([{ role: 'user', content: 'anything' }]);
   assert.equal(calls, 0, 'a resumed conversation already has a title');
@@ -219,6 +284,8 @@ test('the title host adopts a resumed title without spending a call, and survive
     sessions: { id: 's3', title: null, setTitle: () => {} },
     setTerminalTitle: () => {},
     cwd: '/work/repo',
+    originPath: null,
+    branch: null,
   });
   failing.maybeTitle([{ role: 'user', content: 'first' }]);
   await flush();

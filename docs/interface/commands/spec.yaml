@@ -42,6 +42,8 @@ code:
     symbols: [createPicker, DEFAULT_PAGE_SIZE]
   - path: app/tui-modal.js
     symbols: [createPickerModal, chooseLabel]
+  - path: app/session-row.js
+    symbols: [paintSessionRow, paintSessionRows]
   - path: app/cli.js
     symbols: [createCLI]
   - path: main.js
@@ -58,6 +60,7 @@ tests:
       - "/sessions opens the picker and resumes the chosen conversation"
       - "/sessions cancels cleanly, and refuses an unknown id or a broken file"
       - "/sessions <id> resumes directly, without a picker"
+      - "/sessions paints the rows when the front end can, and prints the plain ones when it cannot"
       - "createPicker() keeps the cursor in view and wraps at the ends"
       - "createPicker() handles an empty list without throwing"
   - path: tests/new-command.test.js
@@ -81,6 +84,15 @@ tests:
       - "the modal wraps at the ends and jumps with home/end"
       - "a picker with no rows cancels instead of resolving nonsense"
       - "closing the picker modal leaves the input box reading a keystroke once"
+  - path: tests/session-row.test.js
+    cases:
+      - "hasBoard() tells a board-driven conversation apart from a plain one"
+      - "a board-driven row is marked with a badge, and the plain row is not"
+      - "the painted row marks the badge and colours the title and the date"
+      - "a title carrying braces cannot inject a blessed tag into the row"
+      - "paintSessionRows() reads each folder for the board mark"
+      - "an unreadable row is reported, never painted as a conversation"
+      - "the painted rows reach a picker modal with no tag leaking as text"
   - path: tests/work-command.test.js
     cases:
       - "/work on refuses a session with no task.md, and the mode does not move"

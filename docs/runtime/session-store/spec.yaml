@@ -7,7 +7,8 @@ summary: >
   context.json — inside a folder of its own under the gitignored agent/sessions/
   directory, beside the task.md and implementation_plan.md that same conversation
   owns. The store writes verified, parses strictly (refusing junk and unsupported
-  versions), lists summaries newest first, and lets a session be loaded back for
+    versions), lists summaries newest first by each session's own date, and lets a session
+    be loaded back for
   pickup; the older flat <id>.json layout is still read and is retired by the next
   save, so the tree converges on one path per session without losing a conversation.
   The host loop records the live window after every turn, together with the
@@ -26,7 +27,7 @@ summary: >
   with no times serialises to the bytes it always did (docs/interface/session-stamps).
 code:
   - path: utils/session-store.js
-    symbols: [SESSION_DIR, SESSION_RECORD_FILE, SessionStoreError, sessionId, sessionDir, sessionPath, legacySessionPath, formatSession, parseSession, serializeSession, countRoles, writeSession, sessionsDirExists, listSessions, loadSession, migrateSession, migrateStoredSession, latestSession, describeSession]
+    symbols: [SESSION_DIR, SESSION_RECORD_FILE, SessionStoreError, sessionId, sessionDir, sessionPath, legacySessionPath, formatSession, parseSession, serializeSession, countRoles, writeSession, sessionsDirExists, listSessions, loadSession, migrateSession, migrateStoredSession, latestSession, describeSession, sessionRowFields, BOARD_BADGE]
   - path: utils/session-format.js
     symbols: [SESSION_FORMAT_VERSION, SessionStoreError, sessionId, serializeSession, countRoles, formatSession, parseSession, sessionTaskContent, sessionPlanContent, sessionChunks, sessionStamps, sessionUsage, sessionModeState]
   - path: app/session-recorder.js
@@ -51,6 +52,7 @@ tests:
       - "parseSession() rejects junk and unsupported versions instead of guessing"
       - "writeSession()/loadSession() round-trip the full context byte-for-byte"
       - "listSessions() reports the newest first and tolerates a broken file"
+      - "listSessions() orders by the date of each session, not by its id"
       - "latestSession() returns the newest readable session"
       - "the session recorder snapshots the live window under a dated name"
       - "a recorded session can be replayed into a context window"

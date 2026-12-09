@@ -11,6 +11,7 @@ import {
 } from '../app/commands.js';
 import { createPicker, DEFAULT_PAGE_SIZE } from '../app/picker.js';
 import { writeSession } from '../utils/session-store.js';
+import { writeBoard } from '../utils/nudelblase-store.js';
 
 const CHUNKS = [
   { role: 'system', content: 'you are moncho' },
@@ -192,6 +193,33 @@ test('/sessions opens the picker and resumes the chosen conversation', async () 
       [...CHUNKS, { role: 'user', content: 'later' }],
       'the window holds the session again',
     );
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('/sessions paints the rows when the front end can, and prints the plain ones when it cannot', async () => {
+  const dir = tempDir('paint');
+  try {
+    writeSession({ createdAt: new Date('2026-02-14T10:00:00.000Z'), chunks: CHUNKS, title: 'read the fixture' }, { dir });
+    writeBoard('2026-02-14T10-00-00-000Z', { id: '2026-02-14T10-00-00-000Z' }, { dir });
+
+    // A front end that can paint supplies the painter, and the command hands it the sessions
+    // directory, so the painter resolves the board mark itself (`app/session-row.js`).
+    let offered = null;
+    await runCommand(sessionsRegistry(), 'sessions', {
+      dir,
+      manager: fakeManager(),
+      paintRow: (entry, options) => `painted:${entry.id}:${options.dir === dir}`,
+      choose: async (labels) => { offered = labels; return null; },
+    });
+    assert.deepEqual(offered, ['painted:2026-02-14T10-00-00-000Z:true']);
+
+    // Without one, the same row is the plain one the line CLI prints — badge and all.
+    const listed = await runCommand(sessionsRegistry(), 'sessions', { dir });
+    assert.equal(listed.code, 'LISTED');
+    assert.match(listed.lines[0], /^\[board\] read the fixture — 2026-02-14T10-00-00-000Z — /);
+    assert.doesNotMatch(listed.lines[0], /-fg\}/, 'the line CLI is handed no markup to print');
   } finally {
     cleanup(dir);
   }

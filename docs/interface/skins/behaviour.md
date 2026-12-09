@@ -14,7 +14,10 @@ live palette and the command; the implementation is linked below.
   transcript row (`user`, `tool`, `intent`, `context`, `error`, `notice`, `tracking`,
   `refusal`, `docs/interface/conversation-colors`); six are the chrome the markdown
   renderer and the tool delimiters paint (`frame`, `table`, `code`, `quote`, `bullet`,
-  `heading`); three are the tool families (`toolRead`, `toolWrite`, `toolBash`).
+  `heading`); three are the tool families (`toolRead`, `toolWrite`, `toolBash`);
+  three are the session picker row (`title`, `date`, `board`,
+  `docs/interface/commands`) — the title a person picks a conversation *by*, the date it
+  was written, and the badge a board-driven conversation carries.
   `PRESENTATION_KEYS` names the rest, and two of them are the **background bands** behind
   the two sides of the dialogue (`userBg`, `assistantBg`, `docs/interface/prose-bands`):
   a band is a background over a whole row rather than the foreground of a row's kind, so it

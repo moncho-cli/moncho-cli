@@ -83,9 +83,17 @@ what was written, raising a coded `SessionStoreError` (`INVALID_JSON`,
 - `listSessions()` returns light summaries, newest first (unreadable records are
   reported with their error code and sorted last, never dropped), and a folder without
   a `context.json` is simply not a session.
+- The listing is ordered by each session's **own date** — a date-named id is the date
+  the conversation started, so it is its own key, while an id a caller chose (a board's
+  bubble, a harness's `--session`) is dated by its record's `createdAt`. That is what
+  keeps a caller-named session from clumping ahead of every dated one, and it is why
+  `moveSession()` handing a session a current id is still the whole of "make it the
+  latest" (`utils/session-move.js`, `docs/runtime/session-version`).
 - `loadSession(id)` / `latestSession()` read one record back;
   `sessionChunks(session)` yields the chunks to replay into a window.
-- `describeSession(summary)` renders the one-line label used by the picker.
+- `describeSession(summary)` renders the plain one-line label — the text a log prints and a
+  test asserts on. Both it and the painted picker row are built from `sessionRowFields()`, so
+  the modal and the log cannot describe a conversation differently (`docs/interface/commands`).
 
 ## Recording the live conversation
 

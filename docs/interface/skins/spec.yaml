@@ -71,9 +71,11 @@ code:
   - path: app/skin-identity.js
     symbols: [activeSkinName, setSkinName, markSkinBootstrapped, isSkinBootstrapped, clearSkinBootstrapped, restoreSkinName]
   - path: app/theme-colors.js
-    symbols: [colorizeIntent, colorizeTracking, colorizeRefusal, colorizeStamp]
+    symbols: [colorizeIntent, colorizeTracking, colorizeRefusal, colorizeStamp, colorizeSessionTitle, colorizeSessionDate, colorizeBoardBadge]
   - path: app/skin-tokens.js
     symbols: [COLOR_TOKEN_KEYS, BOOLEAN_TOKEN_KEYS, SUGGESTED_COLORS, activeName, parseTokens, colorTalkLabel, badValueMessage, parseSkinsArgs, formatSkinLines]
+  - path: app/session-row.js
+    symbols: [paintSessionRow, paintSessionRows]
   - path: app/theme.js
     symbols: [CONVERSATION_COLORS, SLASH_COLORS, THEME_TOKENS, DEFAULT_CONVERSATION_COLORS, activePalette, activeTokens, setPalette, setTokens, applySkin, resetTheme, colorizeIntent, colorizeTracking, colorizeStamp, colorizeLine]
   - path: app/skins-command.js

@@ -273,14 +273,15 @@ worktree_sessions_dir() {
 }
 
 # The checklist of the session a worktree last used: the **newest** session folder's
-# `task.md`, or empty when there is none. Newest because a session id is a date stamp and
-# sorts lexicographically, which is the same rule `listSessions()` and `--continue` use —
-# so the host reads the checklist of the conversation the session was actually in.
+# `task.md`, or empty when there is none. A session id is a date stamp and sorts
+# lexicographically, so the folder name's order is the date order `listSessions()` uses —
+# and the host reads the checklist of the conversation the session was actually in.
 worktree_latest_task() {
   local dir newest
   dir="$(worktree_sessions_dir "$1")"
   [ -d "$dir" ] || return 0
-  # `sort -r` on the id: newest first, exactly like the store's own listing.
+  # `sort -r` on the id: newest first. Every folder here was named by the recorder, so the
+  # name *is* the date the listing sorts by.
   newest="$(find "$dir" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort -r | head -n 1)"
   [ -n "$newest" ] || return 0
   [ -f "$dir/$newest/task.md" ] || return 0

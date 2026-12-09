@@ -25,7 +25,9 @@ its whole transcript along.
   one.
 - A bare `/ref` opens the session picker; a cancelled picker is `CANCELLED` and changes
   nothing. A front end with no picker is refused with `NEEDS_ID` and the session list,
-  because guessing which checklist to import is not a small mistake.
+  because guessing which checklist to import is not a small mistake. The rows are the same
+  ones `/sessions` draws (`app/session-row.js`): a front end that can paint gets the marked,
+  coloured rows, and one that cannot gets the plain ones with the board badge kept as text.
 - `/ref <id> --force` skips the confirmation. Without the flag the port asks first
   (`confirm(question, { title })`), because the current pair always exists — a session is
   seeded with one — so a plain port would silently destroy the user's own list. A refused

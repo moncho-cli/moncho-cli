@@ -81,6 +81,20 @@ export const CONVERSATION_COLORS = {
    */
   refusal: 'bright-red',
 
+  // --- The session picker row ---------------------------------------------------------
+  //
+  // A picker row is not a transcript row, so it names its own colours (`app/session-row.js`):
+  // the shorthand title a person picks a conversation *by*, the date it was written, and the
+  // badge a board-driven conversation carries. They are palette keys rather than literals for
+  // the same reason every other paint site's are — a skin has to be able to move them.
+
+  /** the conversation's shorthand title in the picker (`docs/interface/session-title`) */
+  title: 'bright-white',
+  /** the date the conversation was last written, in the picker */
+  date: 'bright-cyan',
+  /** the badge a board-driven conversation carries in the picker */
+  board: 'bright-magenta',
+
   // --- The chrome the renderer paints ------------------------------------------------
   //
   // These are the colours a markdown or tool-delimiter row is drawn in. They used to be

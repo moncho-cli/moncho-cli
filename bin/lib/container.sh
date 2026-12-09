@@ -29,6 +29,25 @@ fi
 if [ "${DEPS_VOLUMES+set}" != "set" ]; then
   DEPS_VOLUMES=()
 fi
+
+# The branch this run is on, or the empty string.
+#
+# The window title names the branch beside the checkout (`docs/interface/session-title`), and
+# only the runner can see it: the container's cwd is /app, so nothing inside the agent can
+# read the host's HEAD.
+#
+# `symbolic-ref` rather than `rev-parse --abbrev-ref`, because the two disagree exactly where
+# it matters: a repository whose first commit has not happened yet has a branch with a name but
+# no commit to point at, and `rev-parse` reports the literal `HEAD` there — a branch that does
+# not exist. `symbolic-ref -q` names that branch, and answers nothing at all for a detached
+# HEAD, which is what the label wants: no branch, no separator.
+#
+# Read with git directly rather than through `bin/lib/worktree.sh`, because this library is
+# sourced on its own by suites and probes that never load that one.
+current_branch() {
+  git -C "$WORKSPACE" symbolic-ref --short -q HEAD 2>/dev/null || true
+}
+
 build_run_args() {
   RUN_ARGS=(
     --name "$CONTAINER_NAME"
@@ -147,6 +166,14 @@ build_run_args() {
   # container (`docs/runtime/session-version`).
   RUN_ARGS+=(-e "MONCHO_VERSION=$RUN_VERSION")
   RUN_ARGS+=(-e "MONCHO_LATEST_VERSION=$LATEST_VERSION")
+
+  # Where the run *is*, for the two things inside the container that cannot work it out: the
+  # window title (which would otherwise name the mount, `MNCH - app | …`) and the model's own
+  # session block. `$WORKSPACE` is the host path the container sees as /app, and the branch is
+  # the checkout's HEAD — neither is readable from inside, where the cwd is always /app
+  # (`docs/interface/session-title`, `docs/runtime/session-worktrees`).
+  RUN_ARGS+=(-e "MONCHO_ORIGIN_PATH=$WORKSPACE")
+  RUN_ARGS+=(-e "MONCHO_BRANCH=$(current_branch)")
   if [ "$CONTINUE" = "1" ]; then
     # Open the newest session of this version instead of a fresh one. The agent owns the
     # decision (it is the thing that can read `agent/sessions/`), so this is a request,
@@ -478,6 +505,7 @@ attach_session() {
   # on bash 3.2 (macOS).
   docker exec "${flags[@]}" -u "$(id -u)" -w "$container_wd" \
     -e "MONCHO_WORKTREE=$container_wd" \
+    -e "MONCHO_ORIGIN_PATH=$worktree" \
     -e "MONCHO_BRANCH=$branch" \
     "$CONTAINER_NAME" \
     node /opt/moncho-cli/main.js ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"}

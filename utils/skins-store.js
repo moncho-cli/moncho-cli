@@ -49,6 +49,9 @@ export const PALETTE_KEYS = Object.freeze([
   'frame', 'table', 'code', 'quote', 'bullet', 'heading',
   // the three tool families (`app/tool-palette.js`): looking, changing, running
   'toolRead', 'toolWrite', 'toolBash',
+  // the session picker row (`app/session-row.js`): the title a person picks a conversation
+  // by, the date it was written, and the badge a board-driven conversation carries
+  'title', 'date', 'board',
 ]);
 
 /** The presentation tokens a skin may carry besides the palette. */
@@ -110,6 +113,10 @@ export const DEFAULT_PALETTE = Object.freeze({
   toolRead: 'bright-cyan',
   toolWrite: 'green',
   toolBash: 'yellow',
+  // the session picker row (`app/session-row.js`)
+  title: 'bright-white',
+  date: 'bright-cyan',
+  board: 'bright-magenta',
 });
 
 /** The presentation tokens `app/theme.js` and the bars ship. */

@@ -1,4 +1,5 @@
 import { listSessions, loadSession, describeSession, migrateStoredSession, sessionChunks, sessionStamps, sessionItems, sessionUsage, sessionModeState, sessionSkin, sessionTaskContent, sessionPlanContent, sessionTitle, sessionDir } from '../utils/session-store.js';
+import { hasBoard } from '../utils/nudelblase-store.js';
 import { readConversationLog, readConversationLogMeta } from '../utils/conversation-log-store.js';
 import { recoverInterruptedFanOut } from './session-open.js';
 import { runningVersion, sessionVerdict, sessionVersionRefusal } from '../utils/session-version.js';
@@ -148,7 +149,7 @@ export function sessionsCommand() {
     description: 'list stored conversations and continue one',
     aliases: ['resume'],
     async run(ctx = {}) {
-        const { arg = '', dir = undefined, liveDir = undefined, choose, manager, version = runningVersion(), options = {} } = ctx;
+        const { arg = '', dir = undefined, liveDir = undefined, choose, manager, version = runningVersion(), options = {}, paintRow = null } = ctx;
         const summaries = listSessions({ dir });
 
       if (summaries.length === 0) {
@@ -164,12 +165,17 @@ export function sessionsCommand() {
         }
         picked = wanted;
       } else if (typeof choose === 'function') {
-        const labels = summaries.map((entry) => describeSession(entry, version));
+        // The picker's rows are painted where the front end can paint (`app/session-row.js`):
+        // a screen draws the title and the date in their own colours and marks a conversation
+        // a board drove, while a front end without the painter gets the plain rows.
+        const labels = summaries.map((entry) => (typeof paintRow === 'function'
+          ? paintRow(entry, { version, dir, options })
+          : describeSession(entry, version, options)));
         const index = await choose(labels, { title: 'Sessions' });
         if (index == null) return { ok: true, code: 'CANCELLED' };
         picked = summaries[Number(index)];
       } else {
-        const lines = summaries.map((entry) => describeSession(entry, version));
+        const lines = summaries.map((entry) => describeSession(entry, version, { ...options, board: hasBoard(entry.id, { dir }) }));
         return { ok: true, code: 'LISTED', lines, sessions: summaries };
       }
 

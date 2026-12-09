@@ -60,6 +60,25 @@ build_env_flags
 # After the file is sourced, so `$MONCHO_PUBLISH` is in this process's environment.
 build_publish_flags
 
+# The branch this checkout is on, or nothing: the window title names it beside the checkout
+# (`docs/interface/session-title`), and inside the container the cwd is /app, so only this
+# side can read HEAD. `symbolic-ref` rather than `rev-parse --abbrev-ref`, because a checkout
+# whose first commit has not happened yet has a branch with a name but no commit to point at,
+# and `rev-parse` reports the literal `HEAD` there — a branch that does not exist. A detached
+# HEAD answers nothing, which is what the label wants: no branch, no separator.
+current_branch() {
+  git -C "$(pwd)" symbolic-ref --short -q HEAD 2>/dev/null || true
+}
+
+# Where this run *is*, exported rather than written into the docker command line: this script's
+# env rule is `-e NAME`, so a value never appears in the host process list (`bin/lib/env.sh`),
+# and these two are the same kind of fact as a name from `.env`. The window title names the
+# checkout and the branch beside it (`docs/interface/session-title`), and neither is readable
+# from inside the container, where the cwd is always /app.
+MONCHO_ORIGIN_PATH="$(pwd)"
+MONCHO_BRANCH="$(current_branch)"
+export MONCHO_ORIGIN_PATH MONCHO_BRANCH
+
 # Build the application image from ./Dockerfile (installs deps incl. `diff`).
 build_image() {
   echo "Building image '$IMAGE_NAME' from ./Dockerfile..."
@@ -91,6 +110,8 @@ case "$1" in
       -w /app \
       -v /app/node_modules \
       -e MONCHO_MAINTAINER=1 \
+      -e MONCHO_ORIGIN_PATH \
+      -e MONCHO_BRANCH \
       "${ENV_FLAGS[@]}" \
       "${PUBLISH_FLAGS[@]+${PUBLISH_FLAGS[@]}}" \
       "$IMAGE_NAME" \
@@ -124,6 +145,8 @@ case "$1" in
       -w /app \
       -v /app/node_modules \
       -e MONCHO_MAINTAINER=1 \
+      -e MONCHO_ORIGIN_PATH \
+      -e MONCHO_BRANCH \
       "${ENV_FLAGS[@]}" \
       "${PUBLISH_FLAGS[@]+${PUBLISH_FLAGS[@]}}" \
       "$IMAGE_NAME" \

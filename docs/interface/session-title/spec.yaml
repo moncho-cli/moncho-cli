@@ -6,7 +6,7 @@ summary: >
   A session is stored under an id — 2026-12-06T15-21-26-054Z — which is precise and
   unreadable. The shorthand title is the other half: a few words derived from the FIRST user
   message by one provider call, shown in the session picker and painted as the terminal
-  window title, `MNCH - <path-tail> | <title>`. The pure rules live in
+  window title, `MNCH - <path-tail>[:<branch>] | <title>`. The pure rules live in
   utils/session-title.js (the prompt, the answer parser, the format), the provider call in
   app/title-maker.js (the same injected callModel seam the summariser uses, with
   systemPrompt:false so the title is a label and not the agent answering), and the seam that
@@ -20,7 +20,7 @@ summary: >
   reads exactly as it always did — the picker row falls back to the id.
 code:
   - path: utils/session-title.js
-    symbols: [TITLE_MARKER, TITLE_SEPARATOR, TITLE_PIPE, TITLE_MAX_CHARS, TITLE_MAX_WORDS, TITLE_SYSTEM_PROMPT, buildTitleMessages, parseTitleAnswer, pathTail, formatTerminalTitle, formatTitleNotice, firstUserMessage]
+    symbols: [TITLE_MARKER, TITLE_SEPARATOR, TITLE_PIPE, TITLE_BRANCH_SEPARATOR, TITLE_MAX_CHARS, TITLE_MAX_WORDS, TITLE_SYSTEM_PROMPT, buildTitleMessages, parseTitleAnswer, pathTail, formatPathLabel, formatTerminalTitle, formatTitleNotice, firstUserMessage]
   - path: app/title-maker.js
     symbols: [createTitleMaker]
   - path: app/title-host.js
@@ -37,6 +37,11 @@ code:
     symbols: [runSessionLoop]
   - path: app/commands.js
     symbols: [sessionsCommand]
+  - path: utils/session-version.js
+    symbols: [sessionWorktree, sessionOriginPath, WORKTREE_ENV, BRANCH_ENV, ORIGIN_PATH_ENV]
+  - path: bin/lib/container.sh
+    symbols: [build_run_args, attach_session, current_branch]
+  - path: start.sh
   - path: main.js
     symbols: [main]
 tests:
@@ -45,11 +50,17 @@ tests:
       - "parseTitleAnswer() cleans a model answer into a label, and refuses an empty one"
       - "buildTitleMessages() hands the model the first message verbatim and asks for a title only"
       - "pathTail() takes the last segment, and never a bare separator"
-      - "formatTerminalTitle() composes MNCH - path | title, and degrades honestly"
+      - "formatPathLabel() composes the tail and the branch, and names either one alone"
+      - "formatTerminalTitle() composes MNCH - path[:branch] | title, and degrades honestly"
       - "firstUserMessage() takes the first user chunk with real text"
       - "createTitleMaker() asks the provider once and never throws on a bad answer"
       - "the session record carries the title, and a record without one reads as before"
       - "the recorder holds the title, writes it on every save, and clears it on rotate"
+      - "the title host names the host path and branch the runner reports, not the container cwd"
       - "the title host names the conversation once, from the first message, and never blocks"
       - "the title host adopts a resumed title without spending a call, and survives a failure"
       - "the TUI surface re-sets the terminal window title at runtime"
+  - path: tests/container-mount.test.js
+    cases:
+      - "the runner tells the agent which host path and branch it is for"
+      - "a branch with no commit yet is still named, and a detached HEAD names nothing"

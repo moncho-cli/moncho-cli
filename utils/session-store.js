@@ -152,9 +152,54 @@ export function sessionsDirExists({ dir = SESSION_DIR } = {}) {
   }
 }
 
+/** A date-named session id: the recorder's own form, `2026-02-14T10-30-00-000Z`. */
+const DATE_NAMED_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
+
 /**
- * Every stored session, newest first, as light summaries (the chunks are not kept, so
- * a big directory still lists instantly).
+ * The badge a board-driven conversation carries in the picker.
+ *
+ * Plain text, so the row is readable wherever it is shown — the line CLI prints these rows
+ * through `console.log` and can paint nothing, so a mark that were a blessed tag would be
+ * printed literally there (`app/session-row.js` paints the coloured form for the TUI).
+ */
+export const BOARD_BADGE = '[board]';
+
+/**
+ * The date one listing entry sorts by, in the id's own comparable form.
+ *
+ * A date-named id **is** the date its conversation started, so it is its own key — which is
+ * what keeps `moveSession()` honest: handing a session a current id is the whole of "make it
+ * the latest" (`utils/session-move.js`). An id a caller chose — a board's bubble, a harness's
+ * `--session` — carries no date of its own, so its record's start date is used and it lands
+ * where its date belongs instead of sorting ahead of every dated id.
+ */
+function sessionSortDate(summary) {
+  const id = String(summary?.id ?? '');
+  if (DATE_NAMED_ID.test(id)) return id;
+  return String(summary?.createdAt || summary?.updatedAt || '').replace(/[:.]/g, '-');
+}
+
+/**
+ * The date a picker row **shows**, in a form a person reads rather than an id.
+ *
+ * A date-named id already *is* the date (`2026-02-14T10-30-00-000Z`), so repeating it beside
+ * the id would say the same thing twice: those rows show the readable form instead —
+ * `2026-02-14 10:30` — and the id keeps carrying the exact stamp for `/sessions <id>`.
+ *
+ * @param {object} summary a listing entry
+ * @returns {string} the date, or `''` for a record with none
+ */
+function sessionDisplayDate(summary) {
+  const raw = String(summary?.sortDate || summary?.updatedAt || summary?.createdAt || '');
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}[:\-]\d{2})/);
+  if (match) return `${match[1]} ${match[2].replace('-', ':')}`;
+  // An id a caller chose carries no ISO stamp of its own; the raw value is all there is.
+  return raw;
+}
+
+/**
+ * Every stored session, newest first by the date it started, as light summaries (the chunks
+ * are not kept, so a big directory still lists instantly).
  *
  * Both layouts are scanned. When one id has both a folder record and a flat file, the
  * **folder wins** and the flat file is not listed a second time — the folder is where
@@ -210,19 +255,24 @@ export function listSessions({ dir = SESSION_DIR } = {}) {
         stats: parsed.stats || {},
         bytes: fs.statSync(found.file).size,
       };
-    } catch (error) {
-      summary = { ...summary, error: error.code || 'INVALID_SESSION', message: error.message };
+        } catch (error) {
+        summary = { ...summary, error: error.code || 'INVALID_SESSION', message: error.message };
+      }
+      // The date this row is ordered *and shown* by (`sessionSortDate`): one value, so the list
+      // reads sorted. Showing `updatedAt` while ordering by the session's own date is what made
+      // a long-running conversation appear out of order.
+      summary.sortDate = sessionSortDate(summary);
+      out.push(summary);
     }
-    out.push(summary);
-  }
 
-  // Date-named ids sort lexicographically, newest first. A record that cannot be read
-  // never tops the picker: it is listed last instead.
-  return out.sort((a, b) => {
-    if (Boolean(a.error) !== Boolean(b.error)) return a.error ? 1 : -1;
-    return String(b.id).localeCompare(String(a.id));
-  });
-}
+    // Newest first by the session's own date (`sessionSortDate`). A record that cannot be read
+    // never tops the picker: it is listed last instead.
+    return out.sort((a, b) => {
+      if (Boolean(a.error) !== Boolean(b.error)) return a.error ? 1 : -1;
+      const byDate = String(b.sortDate || '').localeCompare(String(a.sortDate || ''));
+      return byDate !== 0 ? byDate : String(b.id).localeCompare(String(a.id));
+    });
+  }
 
 /**
  * Load one session by id: the folder record first, then the flat file the older
@@ -361,6 +411,50 @@ export function latestSession({ dir = SESSION_DIR } = {}) {
 }
 
 /**
+ * The **fields** of one picker row, before anything is painted or joined.
+ *
+ * Split out of `describeSession()` so the plain row and the painted one (`app/session-row.js`)
+ * are the *same* fields rendered two ways: a caller that can paint colour joins them itself,
+ * and the two can never drift into describing a conversation differently.
+ *
+ * A session this build may not open is **marked, never hidden** — the `mark` field carries
+ * `locked`/`upgrade` and is empty for a row this build owns (`docs/runtime/session-version`,
+ * `docs/runtime/session-compat`).
+ *
+ * @param {object} summary a listing entry from `listSessions()`
+ * @param {string} [version] the running version, when the caller wants the mark
+ * @param {{breaks?: object[], migrations?: object, board?: boolean}} [options] the break list
+ *   under test, and whether a board drove the conversation
+ */
+export function sessionRowFields(summary, version = undefined, options = {}) {
+  const turns = summary.counts?.roles?.user ?? 0;
+  const chunks = summary.counts?.chunks ?? 0;
+  const verdict = version === undefined ? null : sessionVerdict(summary, version, options);
+  const mark = verdict === null || verdict.verdict === 'open'
+    ? ''
+    : verdict.verdict === 'refuse'
+      ? `locked (${summary.monchoVersion})`
+      : `upgrade (${summary.monchoVersion})`;
+  return {
+    // The shorthand title (`docs/interface/session-title`), or `null` for a record that
+    // predates the field — the row falls back to the id.
+    title: typeof summary.title === 'string' && summary.title.trim() ? summary.title.trim() : null,
+    id: String(summary.id ?? ''),
+    turns,
+    chunks,
+    model: summary.model ? String(summary.model) : null,
+    when: sessionDisplayDate(summary),
+    mark,
+    // Whether a board drove this conversation (`options.board`, decided by the caller from
+    // `utils/nudelblase-store.js#hasBoard`). It is a fact about the *folder*, not the record,
+    // so the store is told it rather than reading it — which is also what keeps this module
+    // from importing the board store, which imports this one.
+    board: options.board === true,
+    error: summary.error ?? null,
+  };
+}
+
+/**
  * One line describing a summary, for the session picker.
  *
  * A session this build may not open is **marked, never hidden**: a row that silently
@@ -374,25 +468,19 @@ export function latestSession({ dir = SESSION_DIR } = {}) {
  *
  * @param {object} summary a listing entry from `listSessions()`
  * @param {string} [version] the running version, when the caller wants the mark
- * @param {{breaks?: object[], migrations?: object}} [options] the break list under test
+ * @param {{breaks?: object[], migrations?: object, board?: boolean}} [options] the break list
+ *   under test, and whether a board drove the conversation
  */
 export function describeSession(summary, version = undefined, options = {}) {
   if (!summary) return '';
   if (summary.error) return `${summary.id} — unreadable (${summary.error})`;
-  const when = summary.updatedAt || summary.createdAt || '';
-  const turns = summary.counts?.roles?.user ?? 0;
-  const chunks = summary.counts?.chunks ?? 0;
-  const model = summary.model ? ` · ${summary.model}` : '';
-  const verdict = version === undefined ? null : sessionVerdict(summary, version, options);
-  const mark = verdict === null || verdict.verdict === 'open'
-    ? ''
-    : verdict.verdict === 'refuse'
-      ? ` · locked (${summary.monchoVersion})`
-      : ` · upgrade (${summary.monchoVersion})`;
-  // The shorthand title leads the row when there is one (`docs/interface/session-title`),
-  // because a person picks a conversation by what it was about, not by its timestamp. The
-  // id stays on the row — it is what `/sessions <id>` takes — and a record with no title
-  // reads exactly as it always did.
-  const title = typeof summary.title === 'string' && summary.title.trim() ? `${summary.title.trim()} — ` : '';
-  return `${title}${summary.id} — ${turns} turn(s), ${chunks} chunk(s)${model} · ${when}${mark}`;
+  const row = sessionRowFields(summary, version, options);
+  // A board-driven conversation leads with its badge, because it is the first thing that
+  // tells a reader this row is not the conversation they were in at a keyboard
+  // (`utils/nudelblase-store.js#hasBoard`).
+  const badge = row.board ? `${BOARD_BADGE} ` : '';
+  const title = row.title ? `${row.title} — ` : '';
+  const model = row.model ? ` · ${row.model}` : '';
+  const mark = row.mark ? ` · ${row.mark}` : '';
+  return `${badge}${title}${row.id} — ${row.turns} turn(s), ${row.chunks} chunk(s)${model} · ${row.when}${mark}`;
 }

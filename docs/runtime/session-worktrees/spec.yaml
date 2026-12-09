@@ -13,8 +13,9 @@ summary: >
   the session folders all land inside that worktree and no new env knob is needed.
   --relative-paths (git 2.48+) is load-bearing, because the container sees the workspace at
   /app while a default worktree writes an absolute gitdir pointer; a git too old for the flag
-  is refused by name. The runner passes the worktree and branch through docker exec -e and the
-  session block states them, conditionally so an ordinary session's block stays
+  is refused by name. The runner passes the worktree, branch and host path through docker exec
+  -e (MONCHO_WORKTREE, MONCHO_BRANCH, MONCHO_ORIGIN_PATH) and the session block states the
+  worktree and branch, conditionally so an ordinary session's block stays
   byte-identical. docker exec is used rather than a second docker run because the name is
   derived from $PWD. The container's read-only .git shadow stays: the agent never commits, and
   every read it performs works through it, while making it writable would cost the fence.
@@ -27,7 +28,7 @@ code:
   - path: bin/lib/worktree.sh
     symbols: [worktree_root, worktree_git_supports_relative, safe_worktree_name, worktree_path, worktree_branch, worktree_exists, worktree_base, create_worktree, list_worktrees, remove_worktree, worktree_ready, worktree_checklist_done, worktree_session_live, worktree_latest_task, worktree_commit_session, integrate_worktree]
   - path: bin/lib/container.sh
-    symbols: [attach_session, build_run_args, is_headless_run]
+    symbols: [attach_session, build_run_args, is_headless_run, current_branch]
   - path: bin/lib/git.sh
     symbols: [ensure_local_excludes, workspace_git_root, add_exclude_pattern]
   - path: bin/lib/subcommand.sh
@@ -38,7 +39,7 @@ code:
   - path: utils/session-context.js
     symbols: [formatSessionBlock, sessionBlockMessage, SESSION_MARKER]
   - path: utils/session-version.js
-    symbols: [sessionWorktree, WORKTREE_ENV, BRANCH_ENV]
+    symbols: [sessionWorktree, sessionOriginPath, WORKTREE_ENV, BRANCH_ENV, ORIGIN_PATH_ENV]
 tests:
   - path: tests/session-worktrees.test.js
     cases:

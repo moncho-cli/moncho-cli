@@ -1,4 +1,24 @@
 import readline from 'readline';
+import { stripTags } from './paint-tags.js';
+
+/**
+ * The lines the line CLI prints for a choice, as plain text.
+ *
+ * A label may arrive **painted** — a session picker row carries blessed tags
+ * (`app/session-row.js`) — and this front end draws nothing: it prints through
+ * `console.log`, where `{bold}` would be read as the word `bold` in braces. So every label
+ * is stripped to its plain text here, at the one place the CLI turns a label into a line,
+ * and a row reads the same on both front ends.
+ *
+ * Pure, so the rule is provable without a terminal.
+ */
+export function choiceLines(labels = [], { title = 'Select' } = {}) {
+  const items = [...labels];
+  return [
+    `\n${stripTags(title)}:`,
+    ...items.map((label, index) => `  ${index + 1}) ${stripTags(label)}`),
+  ];
+}
 
 export function createCLI() {
   const rl = readline.createInterface({
@@ -40,8 +60,7 @@ export function createCLI() {
     async choose(labels = [], { title = 'Select' } = {}) {
       const items = [...labels];
       if (items.length === 0) return null;
-      console.log(`\n${title}:`);
-      items.forEach((label, index) => console.log(`  ${index + 1}) ${label}`));
+      for (const line of choiceLines(items, { title })) console.log(line);
       const answer = String(await ask('Number (empty or q to cancel): ')).trim();
       const lowered = answer.toLowerCase();
       if (!answer || lowered === 'q' || lowered === 'exit') return null;

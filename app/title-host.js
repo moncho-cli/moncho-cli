@@ -1,4 +1,5 @@
 import { firstUserMessage, formatTerminalTitle, formatTitleNotice, pathTail } from '../utils/session-title.js';
+import { sessionOriginPath, sessionWorktree } from '../utils/session-version.js';
 
 /**
  * The host half of the session title (`docs/interface/session-title`).
@@ -33,6 +34,9 @@ import { firstUserMessage, formatTerminalTitle, formatTitleNotice, pathTail } fr
  * @param {Function} [options.setTerminalTitle] `(line) => void` — the window title sink
  * @param {Function} [options.log] the transcript line sink
  * @param {string} [options.cwd] the path the window title names (the session's folder)
+ * @param {string} [options.originPath] the **host** path this run is for, when a runner
+ *   mounted it (the container's cwd is `/app`, which names nothing)
+ * @param {string} [options.branch] the branch this run is on, when the runner knows one
  * @returns {{maybeTitle: Function, title: string|null, pending: boolean}}
  */
 export function createTitleHost({
@@ -41,8 +45,10 @@ export function createTitleHost({
   setTerminalTitle = null,
   log = () => {},
   cwd = process.cwd(),
+  originPath = sessionOriginPath(),
+  branch = sessionWorktree().branch,
 } = {}) {
-  const tail = pathTail(cwd);
+  const tail = pathTail(originPath || cwd);
   // The id the title belongs to. A `/new` rotates the id, so the latch re-arms for the new
   // conversation instead of keeping the old one's title.
   //
@@ -60,11 +66,11 @@ export function createTitleHost({
     if (!name) return null;
     title = name;
     sessions?.setTitle?.(name);
-    const line = formatTerminalTitle({ title: name, pathTail: tail });
+    const line = formatTerminalTitle({ title: name, pathTail: tail, branch });
     if (line && typeof setTerminalTitle === 'function') {
       try { setTerminalTitle(line); } catch { /* a window title is never worth a turn */ }
     }
-    const notice = formatTitleNotice({ title: name, pathTail: tail });
+    const notice = formatTitleNotice({ title: name, pathTail: tail, branch });
     if (notice) log(notice);
     return name;
   }
@@ -86,7 +92,7 @@ export function createTitleHost({
       if (sessions?.title) {
         attemptedFor = id;
         title = sessions.title;
-        const line = formatTerminalTitle({ title, pathTail: tail });
+        const line = formatTerminalTitle({ title, pathTail: tail, branch });
         if (line && typeof setTerminalTitle === 'function') {
           try { setTerminalTitle(line); } catch { /* see above */ }
         }

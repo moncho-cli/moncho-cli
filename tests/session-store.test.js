@@ -185,8 +185,42 @@ test('listSessions() reports the newest first and tolerates a broken file', () =
 
     // the summary line is what the picker shows
     assert.match(describeSession(list[1]), /2026-02-14T10-00-00-000Z — 1 turn\(s\), 5 chunk\(s\)/);
-    assert.match(describeSession(list.find((entry) => entry.error)), /unreadable \(INVALID_JSON\)/);
-    assert.equal(describeSession(null), '');
+  assert.match(describeSession(list.find((entry) => entry.error)), /unreadable \(INVALID_JSON\)/);
+  assert.equal(describeSession(null), '');
+} finally {
+  cleanup(dir);
+}
+});
+
+test('listSessions() orders by the date of each session, not by its id', () => {
+  const dir = tempDir('order');
+  try {
+    // A caller-named session — a board's bubble, a harness's `--session` — carries no date
+    // in its id, and it used to sort ahead of every dated one, which is what clumped a
+    // board's conversations at the top of the picker and left the dates below them out of
+    // order. Its record's own date is the key instead, so it lands where it belongs.
+    writeSession({ id: 'bub_abc', createdAt: new Date('2026-02-16T10:00:00.000Z'), chunks: CHUNKS }, { dir });
+    writeSession({ createdAt: new Date('2026-02-15T10:00:00.000Z'), chunks: CHUNKS }, { dir });
+    writeSession({ createdAt: new Date('2026-02-14T10:00:00.000Z'), chunks: CHUNKS }, { dir });
+
+    assert.deepEqual(listSessions({ dir }).map((entry) => entry.id), [
+      'bub_abc',
+      '2026-02-15T10-00-00-000Z',
+      '2026-02-14T10-00-00-000Z',
+    ]);
+
+    // A session's own date really moves it: the same id re-saved with an older start date
+    // sorts last, because the date is the key and the name is not.
+    writeSession({ id: 'bub_abc', createdAt: new Date('2026-02-01T10:00:00.000Z'), chunks: CHUNKS }, { dir });
+    assert.deepEqual(listSessions({ dir }).map((entry) => entry.id), [
+      '2026-02-15T10-00-00-000Z',
+      '2026-02-14T10-00-00-000Z',
+      'bub_abc',
+    ]);
+
+    // An unreadable record is listed last whatever its date, so it never tops the picker.
+    fs.writeFileSync(path.join(dir, '2026-02-16T10-00-00-000Z.json'), '{not json');
+    assert.equal(listSessions({ dir }).at(-1).error, 'INVALID_JSON');
   } finally {
     cleanup(dir);
   }

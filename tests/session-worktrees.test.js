@@ -226,6 +226,11 @@ test('session attaches a second agent into the running container, at the worktre
   assert.ok(exec, `docker exec was called: ${result.dockerLog}`);
   assert.match(exec, /-w \/app\/\.moncho\/worktrees\/s1/, 'the cwd is the session worktree');
   assert.match(exec, /-e MONCHO_BRANCH=moncho\/s1/, 'the branch travels to the agent');
+  assert.match(
+    exec,
+    new RegExp(`-e MONCHO_ORIGIN_PATH=${repo.replace(/[/.]/g, '\\$&')}`),
+    'the host worktree path travels, so the window names the checkout rather than /app',
+  );
   assert.match(exec, /node \/opt\/moncho-cli\/main\.js/, 'the entrypoint is named explicitly');
   assert.ok(fs.existsSync(worktreePath(repo, 's1')), 'the worktree was created on the host');
 });
@@ -299,7 +304,9 @@ test('the session context block names the branch a session is working on', async
 
 test('an ordinary session block is unchanged by the worktree support', async () => {
   // The block is constant for a session so a provider prompt cache keeps hitting, so a
-  // session with no worktree must be byte-identical to what it always was.
+  // session with no worktree must be byte-identical to what it always was. The runner now
+  // reports the branch for an ordinary run too (the window title names it), so a branch with
+  // no worktree must still say nothing: "not on the main checkout" would be a lie there.
   const { formatSessionBlock } = await import('../utils/session-context.js');
   const facts = {
     id: '2026-01-01T00-00-00-000Z',
@@ -311,12 +318,18 @@ test('an ordinary session block is unchanged by the worktree support', async () 
   const without = formatSessionBlock(facts);
   assert.equal(withNulls, without, 'no worktree means no extra line');
   assert.doesNotMatch(without, /branch/, 'nothing about branches appears');
+  assert.equal(
+    formatSessionBlock({ ...facts, branch: 'main' }),
+    without,
+    'a branch with no worktree is still the ordinary block',
+  );
 });
 
 test('the worktree and branch are read from the environment the runner sets', async () => {
-  const { sessionWorktree, WORKTREE_ENV, BRANCH_ENV } = await import('../utils/session-version.js');
+  const { sessionWorktree, sessionOriginPath, WORKTREE_ENV, BRANCH_ENV, ORIGIN_PATH_ENV } = await import('../utils/session-version.js');
   assert.equal(WORKTREE_ENV, 'MONCHO_WORKTREE');
   assert.equal(BRANCH_ENV, 'MONCHO_BRANCH');
+  assert.equal(ORIGIN_PATH_ENV, 'MONCHO_ORIGIN_PATH');
 
   const set = sessionWorktree({ [WORKTREE_ENV]: '/app/.moncho/worktrees/s1', [BRANCH_ENV]: 'moncho/s1' });
   assert.deepEqual(set, { worktree: '/app/.moncho/worktrees/s1', branch: 'moncho/s1' });
@@ -324,6 +337,11 @@ test('the worktree and branch are read from the environment the runner sets', as
   // An empty `-e` (a value the runner could not resolve) is "no worktree", not a name of "".
   assert.deepEqual(sessionWorktree({ [WORKTREE_ENV]: '  ', [BRANCH_ENV]: '' }), { worktree: null, branch: null });
   assert.deepEqual(sessionWorktree({}), { worktree: null, branch: null });
+
+  // The host path is read the same way, so a bare `-e` falls back to the cwd.
+  assert.equal(sessionOriginPath({ [ORIGIN_PATH_ENV]: '/home/me/repo' }), '/home/me/repo');
+  assert.equal(sessionOriginPath({ [ORIGIN_PATH_ENV]: '   ' }), null);
+  assert.equal(sessionOriginPath({}), null);
 });
 
 // --- the container mount is untouched ---------------------------------------

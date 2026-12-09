@@ -126,6 +126,10 @@ export async function handleCommand(input, {
     arg: parsed.arg,
     log,
     choose: typeof cli?.choose === 'function' ? (labels, options) => cli.choose(labels, options) : null,
+    // The painter for a session picker row (`app/session-row.js`), supplied only by a front end
+    // that can paint. `/sessions` draws the painted row when it is here and the plain row when
+    // it is not, so the line CLI — which prints through `console.log` — is unchanged.
+    paintRow: typeof tui?.paintRow === 'function' ? tui.paintRow : null,
     // A yes/no question, for the commands that replace something (`/ref`). The same
     // contract on both front ends: `true` only for an explicit yes.
     confirm: typeof cli?.confirm === 'function' ? (question, options) => cli.confirm(question, options) : null,

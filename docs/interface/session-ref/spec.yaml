@@ -35,6 +35,7 @@ tests:
       - "/ref asks before replacing the current pair, and a no changes nothing"
       - "/ref --force replaces without asking"
       - "/ref with no id opens the picker and ports the chosen session"
+      - "/ref paints the picker rows when the front end can, and marks a board-driven source when it cannot"
       - "/ref refuses a cancelled picker and a front end with no picker"
       - "/ref refuses an unknown session and an empty source"
       - "/ref reports NO_SESSIONS when nothing is stored"

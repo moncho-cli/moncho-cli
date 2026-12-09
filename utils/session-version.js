@@ -54,6 +54,13 @@ export const WORKTREE_ENV = 'MONCHO_WORKTREE';
 export const BRANCH_ENV = 'MONCHO_BRANCH';
 
 /**
+ * The environment variable the runner uses to say which **host** path this run is for: inside
+ * the container the cwd is always `/app`, which names the mount, not the checkout
+ * (`docs/interface/session-title`).
+ */
+export const ORIGIN_PATH_ENV = 'MONCHO_ORIGIN_PATH';
+
+/**
  * The worktree and branch this process is running in, as the runner reports them.
  *
  * Both are trimmed and blank reads as absent, so an empty `-e` (which the runner could
@@ -68,6 +75,16 @@ export function sessionWorktree(env = process.env) {
     return raw === '' ? null : raw;
   };
   return { worktree: read(WORKTREE_ENV), branch: read(BRANCH_ENV) };
+}
+
+/**
+ * The host path this run is for, as the runner reports it, or `null`.
+ *
+ * @returns {string|null}
+ */
+export function sessionOriginPath(env = process.env) {
+  const raw = String(env?.[ORIGIN_PATH_ENV] ?? '').trim();
+  return raw === '' ? null : raw;
 }
 
 /**

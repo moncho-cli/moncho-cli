@@ -245,8 +245,31 @@ export function readAssetBytes(id, assetId, { dir = SESSION_DIR } = {}) {
     const absolute = resolveProjectPath(entry.path);
     if (!fs.existsSync(absolute)) return null;
     return { bytes: fs.readFileSync(absolute), ...(entry.kind ? { kind: entry.kind } : {}) };
-  } catch {
-    // An unreadable or unsafe path is a missing asset, never a served one.
-    return null;
+    } catch {
+      // An unreadable or unsafe path is a missing asset, never a served one.
+      return null;
+    }
   }
-}
+
+  /**
+   * Does this conversation have a **board**?
+   *
+   * The board file is rewritten on every poll the endpoint answers, so its presence in the
+   * session folder is what says a conversation was driven by a nudelblase rather than by a
+   * person at a terminal (`docs/protocol/nudelblase-host`). It is a fact about the
+   * conversation, not a flag anyone has to remember to set — which is why the session picker
+   * can mark a board-driven row without the record having carried a field for it.
+   *
+   * Deliberately one `existsSync` and no parse: the picker asks it once per row while it draws.
+   *
+   * @param {string} id the session
+   * @returns {boolean}
+   */
+  export function hasBoard(id, { dir = SESSION_DIR } = {}) {
+    try {
+      return fs.existsSync(resolveProjectPath(boardPath(id, { dir })));
+    } catch {
+      // An id that could not become a path names no board, and must never throw at the picker.
+      return false;
+    }
+  }

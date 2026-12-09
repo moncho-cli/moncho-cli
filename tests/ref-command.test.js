@@ -7,6 +7,7 @@ import path from 'node:path';
 import { refCommand, parseRefArg, sourcePair, findSource, FORCE_FLAG } from '../app/ref-command.js';
 import { createDefaultCommands } from '../app/commands.js';
 import { writeSession, listSessions } from '../utils/session-store.js';
+import { writeBoard } from '../utils/nudelblase-store.js';
 import { registerSession, clearSession, registerTrackingNotifier, clearTrackingNotifier } from '../utils/host.js';
 import { ensureTrackingFiles, readTaskContent, readPlanContent } from '../utils/tracking-store.js';
 import { sessionDir } from '../utils/session-store.js';
@@ -169,6 +170,34 @@ test('/ref with no id opens the picker and ports the chosen session', async () =
   assert.equal(result.code, 'PORTED');
   assert.equal(labels.length, 1);
   assert.equal(readTaskContent(), SOURCE_TASK);
+});
+
+test('/ref paints the picker rows when the front end can, and marks a board-driven source when it cannot', async () => {
+  seedSource();
+  seedCurrent();
+  // A board file is what says a board drove the source (`utils/nudelblase-store.js#hasBoard`).
+  writeBoard(SOURCE, { id: SOURCE, assets: [], query: [] }, { dir: DIR });
+
+  // A front end that can paint gets the painter and the store directory, so the row it draws
+  // carries the badge the board file earns and reads like the `/sessions` row beside it.
+  const seen = [];
+  await refCommand().run({
+    dir: DIR,
+    paintRow: (entry, options) => { seen.push([entry.id, options.dir]); return `painted:${entry.id}`; },
+    choose: async (items) => { assert.deepEqual(items, [`painted:${SOURCE}`]); return 0; },
+    confirm: async () => true,
+  });
+  assert.deepEqual(seen, [[SOURCE, DIR]]);
+
+  // A front end that cannot paint still gets the mark in plain text, so the line CLI says
+  // which conversations a board drove instead of printing an untagged row.
+  const labels = [];
+  await refCommand().run({
+    dir: DIR,
+    choose: async (items) => { labels.push(...items); return 0; },
+    confirm: async () => true,
+  });
+  assert.match(labels[0], /^\[board\] /);
 });
 
 test('/ref refuses a cancelled picker and a front end with no picker', async () => {

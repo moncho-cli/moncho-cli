@@ -135,6 +135,26 @@ Each front end renders it its own way:
 - **line CLI**: `createCLI().choose(labels)` prints a numbered list and reads the
   number back; an empty answer, `q` or an out-of-range number cancels.
 
+## The session row
+
+A stored conversation is listed by the date it was written, and a conversation a **board**
+drove sits among a person's own — where it reads exactly like one. So the row says what it is
+(`app/session-row.js`):
+
+- the three parts a person reads a list *for* are painted — the **title** (`docs/interface/session-title`),
+  the **date**, and a **badge** for a conversation a board drove — each in its own palette
+  colour and bold, so a row is legible at a glance rather than a wall of timestamps;
+- the badge is **`[board]`, never a filter**. A conversation that silently disappeared from the
+  list would be indistinguishable from one that was lost, which is the rule the version lock
+  already follows (`docs/runtime/session-version`). It is decided from the conversation's own
+  folder (`utils/nudelblase-store.js#hasBoard`), so it needs no field in the record and marks
+  the conversations already on disk;
+- the **plain row** (`utils/session-store.js#describeSession`) is what the line CLI prints and
+  what a test asserts on; the painted one is built from the same fields
+  (`utils/session-store.js#sessionRowFields`), so the two cannot describe a conversation
+  differently. A front end supplies the painter as a capability (`ctx.paintRow`), and one that
+  cannot paint — the line CLI, which prints through `console.log` — gets the plain rows.
+
 ## See also
 
 - Implementation: `app/commands.js`, `app/new-command.js`, `app/compact-command.js`,

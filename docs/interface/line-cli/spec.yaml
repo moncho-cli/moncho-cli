@@ -7,13 +7,15 @@ summary: >
   arms a single pending question; exit() settles it with the 'exit' sentinel (the
   same value the host loop reads as the user typing exit) and reports false when
   nothing is armed; choose() prints a numbered list and reads the number back, the
-  line-CLI counterpart of the TUI picker modal. The TUI mirrors this surface so the
-  host loop is front-end agnostic. There is no queue bar here: readline buffers what
-  is typed while a turn runs, and nextPrompt() is called without a dequeue, so the
-  front end is the only source of prompts (docs/interface/message-queue).
+  line-CLI counterpart of the TUI picker modal; choiceLines() is the pure half of
+  that, stripping the paint a label may arrive with (a session row,
+  docs/interface/commands). The TUI mirrors this surface so the host loop is
+  front-end agnostic. There is no queue bar here: readline buffers what is typed
+  while a turn runs, and nextPrompt() is called without a dequeue, so the front end
+  is the only source of prompts (docs/interface/message-queue).
 code:
   - path: app/cli.js
-    symbols: [createCLI]
+    symbols: [createCLI, choiceLines]
   - path: main.js
     symbols: [main]
 tests:
@@ -21,3 +23,6 @@ tests:
     cases:
       - "createCLI().exit() settles the pending question with the exit sentinel"
       - "TUI: exit() resolves an armed question with the exit sentinel"
+  - path: tests/session-row.test.js
+    cases:
+      - "the line CLI prints a painted row as plain text, so no tag shows up as a word"

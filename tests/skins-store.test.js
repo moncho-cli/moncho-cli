@@ -51,6 +51,7 @@ test('the store names the skin shape and keeps the shipped palette as the defaul
     'user', 'tool', 'intent', 'context', 'error', 'notice', 'stamp', 'tracking', 'refusal',
     'frame', 'table', 'code', 'quote', 'bullet', 'heading',
     'toolRead', 'toolWrite', 'toolBash',
+    'title', 'date', 'board',
   ]);
   // The timestamp is its own key: `default` is the terminal's own foreground, so the mark
   // is legible on a black terminal instead of the near-invisible ANSI grey it used to borrow.

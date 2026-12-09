@@ -6,7 +6,7 @@ fixes that surface; the implementation is linked below.
 
 ## The surface
 
-- `createCLI()` returns `{ rl, question, exit, close }`.
+- `createCLI()` returns `{ rl, question, exit, choose, confirm, close }`.
 - `question(prompt)` arms a single pending question and resolves with the user's
   answer. Only one is pending at a time, which is what makes `exit()` meaningful.
 - `exit()` settles an **armed** question with the `exit` sentinel — the host loop
@@ -14,6 +14,13 @@ fixes that surface; the implementation is linked below.
   is armed it returns `false` and changes nothing, so the caller can tell the
   difference and avoid latching a dead state (see `docs/interface/interrupt-controls`).
 - `close()` releases the readline interface.
+- `choose(labels, { title })` prints a numbered list and reads the number back — the
+  line-CLI counterpart of the TUI picker modal (`docs/interface/commands`). A label may
+  arrive **painted** (a session row carries blessed tags, `app/session-row.js`) and this
+  front end draws nothing, so `choiceLines()` strips the markup: a row reads as its plain
+  text here rather than showing `{bold}` as the word `bold` in braces.
+- `confirm(question)` resolves `true` only for an explicit yes, the same contract the
+  TUI's confirm carries, so `/ref` asks the same question on either front end.
 
 ## Relationship to the TUI
 
@@ -37,8 +44,10 @@ fixes that surface; the implementation is linked below.
 ## Rendering
 
 - In the line CLI, `log()` is `console.log`, so tool results, intents, context
-  usage and compaction notices are printed as plain lines. There is no sanitising
-  step because nothing is re-rendered through a terminal widget.
+  usage and compaction notices are printed as plain lines. The one place markup is
+  dropped is a **picker label**: a session row arrives painted and this front end
+  draws nothing, so `choiceLines()` strips it to the plain row rather than printing
+  a blessed tag as a word in braces.
 
 ## See also
 

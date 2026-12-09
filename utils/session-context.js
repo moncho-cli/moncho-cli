@@ -55,13 +55,12 @@ export function formatSessionBlock({ id, folder, task, plan, record, branch, wor
       + ' these same paths on every reply.',
     // A session running in its own worktree (docs/runtime/session-worktrees) is the one
     // case where the model must know something the paths do not say: another agent may be
-    // working in the same repository at the same time, on a different branch. Stated only
-    // when the runner supplied it, so an ordinary session's block is byte-identical to what
-    // it always was — the block is constant for a session precisely so a provider prompt
-    // cache keeps hitting, and an empty line would change it for everyone.
-    ...(branch
+    // working in the same repository at the same time, on a different branch. The gate is the
+    // **worktree**, not the branch: the runner reports the branch for an ordinary run too (the
+    // window title names it), so "not on the main checkout" would be a lie there.
+    ...(branch && worktree
       ? [
-        `You are working on branch ${branch}${worktree ? ` in the worktree ${worktree}` : ''},`
+        `You are working on branch ${branch} in the worktree ${worktree},`
           + ' not on the main checkout. Another session may be editing this repository at the'
           + ' same time; your commits and theirs meet only when a human merges the branches.',
       ]
