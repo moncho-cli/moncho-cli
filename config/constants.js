@@ -295,6 +295,17 @@ export const COMPACTION_OLD_RATIO = toRatio(process.env.COMPACTION_OLD_RATIO, 0.
  * above so the two always sum to 1 and no second env var can contradict the first.
  */
 export const COMPACTION_KEEP_RATIO = 1 - COMPACTION_OLD_RATIO;
+/**
+ * The smallest item section worth collapsing, in tokens (`COLLAPSE_MIN_SECTION_TOKENS`).
+ *
+ * The other guards already refuse a run of one chunk or one that would not shrink; this
+ * is the case they cannot express — many chunks that still add up to little. A collapse
+ * re-warms everything after it in the provider's cache, so a section below this floor
+ * pays more to rewrite than it saves. Measured sections sit far above it (p50 28.1k), so
+ * the default filters trivia without touching the common case
+ * (`docs/metrics/item-collapse-sizing`). `0`, `off`, `none` and `unlimited` remove it.
+ */
+export const COLLAPSE_MIN_SECTION_TOKENS = toTokenCap(process.env.COLLAPSE_MIN_SECTION_TOKENS, 2000);
 /** Marker prefixed to the summarised chunk so it is identifiable in the window. */
 export const COMPACTION_SUMMARY_PREFIX = "[compacted summary of earlier context]";
 /**
@@ -395,13 +406,28 @@ export function maintainerMode() {
  *  - **Locally**, the window is the cost. KV memory and prefill compute both grow with the
  *    tokens sent, nothing discounts a repeated prefix, and a small window is simply faster
  *    and cheaper. Collapsing is the win, so the operator sets `CHUNKPACTION_ENABLED=1`.
- *  - **On a cloud provider**, a *stable growing prefix* is the cost centre: providers cache
- *    it and bill the cached share at a discount, so every token kept verbatim that was
- *    already sent is close to free, while a rewrite invalidates the cache from the point of
- *    change onward. A collapse is exactly such a rewrite, so leaving the section verbatim
- *    usually costs less than shrinking it — hence the default.
- *
- * So the flag is **opt-in**: unset means the collapse does not run, and the verbatim section
+*  - **On a cloud provider**, a stable growing prefix is discounted and a rewrite is billed
+   *    in full — but the cost of that rewrite depends on *where* the collapse lands, which an
+   *    earlier version of this comment left out. A collapse rewrites the window from the
+   *    section onward, and it only runs when an item completes, so the section is the
+   *    **newest** content: the prefix before it stays cached and only the short tail after it
+   *    is re-warmed. With `c` calls left in the session the collapse saves `c × 0.1 × (S − r)`
+   *    and costs `r + t` (`S` the section, `r` its summary, `t` the tail), so it wins as soon
+   *    as the section is large and the session is not nearly over.
+   *
+   * "Verbatim is cheaper" is therefore a statement about a *small* window, not about
+   * collapsing at all. Measured sections are not small — p50 28.1k tokens
+   * (`docs/metrics/item-collapse-sizing`) — so the case against the collapse is weaker than
+   * it was first written. What still keeps the default **opt-in** is the part no archive can
+   * settle: `c` above is calls *remaining*, which nothing records, and the cached-token
+   * counters that would let a live session answer it are newer than the measurement. Rather
+   * than flip a default on a cost model nothing has confirmed, the operator keeps the choice
+   * until a session can show the rate at both ends. Two guards carry what does not need `c`:
+   * the `COLLAPSE_MIN_SECTION_TOKENS` floor, and refusing to collapse a window already due
+   * for compaction (`app/item-collapse-runner.js#OVER_BUDGET`), which would throw the
+   * collapse away a call later.
+   *
+   * The flag is **opt-in**: unset means the collapse does not run, and the verbatim section
  * stays in the window. Anything that reads as "yes" (`1`, `true`, `on`, `yes`, `y`) turns it
  * on; a blank or unrecognised value stays off, because a typo must not silently rewrite the
  * window. (Turning it off never un-collapses anything already collapsed: the raw chunks are

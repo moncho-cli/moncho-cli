@@ -12,14 +12,21 @@ summary: >
   thinkingMs and toolMs, written by applyTime()/recordTime() and never by
   applyCall(), because tokens are counted per call while time is counted per span
   (docs/context/working-time) — and formatUsageRow() appends the working suffix
-  only when some time was worked. The table is normalised defensively, stored in
-  the session file as an optional usage block that older files may lack, seeded
-  back into the live meter when a session is resumed, and printed by /usage.
+  only when some time was worked. Each call also carries cachedPromptTokens, the
+  share of the prompt the provider served from its cache: it is part of
+  promptTokens, never beside it, is clamped to the prompt, and reads as a measured
+  zero when nothing was cached. Calls are further charged to a kind — main,
+  subagent or compaction — so a main turn that appends to the session prefix is
+  never confused with a subagent call that can never hit that cache, and
+  formatKindRows() prints the kinds that saw traffic. The table is normalised
+  defensively, stored in the session file as an optional usage block that older
+  files may lack, seeded back into the live meter when a session is resumed, and
+  printed by /usage.
 code:
   - path: api/ollama.js
     symbols: [normalizeUsage, callOllama]
   - path: utils/usage-stats.js
-    symbols: [UNKNOWN_MODEL, emptyModelUsage, normalizeModelUsage, applyCall, applyTime, totalUsage, formatUsageRow, formatUsageRows, createUsageMeter, estimateCallUsage, recordProviderCall]
+    symbols: [UNKNOWN_MODEL, CALL_KINDS, DEFAULT_CALL_KIND, emptyModelUsage, emptyKindUsage, normalizeModelUsage, applyCall, applyTime, totalUsage, cacheHitRate, formatUsageRow, formatUsageRows, formatKindRows, createUsageMeter, estimateCallUsage, recordProviderCall]
   - path: utils/working-time.js
     symbols: [formatDuration]
   - path: utils/tokens.js
@@ -48,3 +55,6 @@ tests:
       - "the session file stores the per-model table, and an older file without one still loads"
       - "/usage prints the per-model breakdown, and resuming a session seeds the meter"
       - "the conversation loop records every call under the model that answered it"
+      - "the cache share is counted, clamped to the prompt and reported as a hit rate"
+      - "every call is charged to a kind, so a main turn and a subagent are told apart"
+      - "a subagent call reaches the session meter, charged to its own kind"

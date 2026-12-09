@@ -22,7 +22,7 @@ import { readChunkpaction, writeChunkpactionCapture, hasChunkpaction } from '../
 import { execute as readChunkpactionExecute } from '../tools/read_chunkpaction.js';
 import { registerSession, clearSession, registerContextWindow, clearContextWindow } from '../utils/host.js';
 import { collapseCompletedItems } from '../utils/item-collapse.js';
-import { requestItemCollapse, runItemCollapse } from '../app/item-collapse-runner.js';
+import { requestItemCollapse, runItemCollapse, OVER_BUDGET } from '../app/item-collapse-runner.js';
 import { ContextWindow } from '../app/context-window.js';
 import { chunkpactionEnabled } from '../config/constants.js';
 
@@ -323,7 +323,7 @@ test('a collapse with no capture writer names no id rather than inventing one', 
 
 test('the runner collapses through the live window and writes a capture the reader can open', async () => {
   registerSession({ id: SESSION_ID });
-  const window = new ContextWindow({ maxTokens: 1_000_000 });
+  const window = new ContextWindow({ maxTokens: 1_000_000, collapseMinTokens: 0 });
   registerContextWindow(window);
 
   const chunks = [
@@ -367,7 +367,7 @@ test('the runner is a no-op with no window or no session', () => {
   assert.equal(requestItemCollapse(['item one']), false, 'no window, nothing to rewrite');
   assert.equal(runItemCollapse(), null, 'and nothing to drain');
 
-  const window = new ContextWindow({ maxTokens: 1_000_000 });
+  const window = new ContextWindow({ maxTokens: 1_000_000, collapseMinTokens: 0 });
   registerContextWindow(window);
   clearSession();
   assert.equal(requestItemCollapse(['item one']), false, 'no session, no folder to capture into');
@@ -424,7 +424,7 @@ test('with the switch off, a completing update_task asks for no collapse and non
   withSwitch(undefined, () => {
     assert.equal(chunkpactionEnabled(), false);
     registerSession({ id: SESSION_ID });
-    const window = new ContextWindow({ maxTokens: 1_000_000 });
+    const window = new ContextWindow({ maxTokens: 1_000_000, collapseMinTokens: 0 });
     registerContextWindow(window);
 
     window.setCurrentItem('item one');
@@ -447,7 +447,7 @@ test('with the switch off, a completing update_task asks for no collapse and non
 
 test('a request recorded while on does not collapse once the switch is turned off', () => {
   registerSession({ id: SESSION_ID });
-  const window = new ContextWindow({ maxTokens: 1_000_000 });
+  const window = new ContextWindow({ maxTokens: 1_000_000, collapseMinTokens: 0 });
   registerContextWindow(window);
 
   window.setCurrentItem('item one');
@@ -465,6 +465,46 @@ test('a request recorded while on does not collapse once the switch is turned of
 
   assert.equal(window.chunks.length, 2, 'the window is left alone');
   assert.equal(hasChunkpaction(SESSION_ID), false, 'and no capture was written');
+
+  clearContextWindow();
+});
+
+test('a window already past its budget skips the collapse, and says so', () => {
+  registerSession({ id: SESSION_ID });
+  // The budget is spent before the item completes: the next call compacts this window, so
+  // collapsing first would write a capture and re-warm a cache the compaction then throws
+  // away. The floor is off so the *only* reason to refuse is the budget.
+  const window = new ContextWindow({ maxTokens: 100, collapseMinTokens: 0 });
+  registerContextWindow(window);
+
+  window.setCurrentItem('item one');
+  window.addMany([
+    { role: 'user', content: `${'x'.repeat(400)} do it` },
+    { role: 'assistant', content: 'reasoning' },
+  ]);
+  window.setCurrentItem(null);
+
+  assert.equal(window.needsCompaction(), true, 'the fixture really is over budget');
+  assert.equal(withSwitch('1', () => requestItemCollapse(['item one'])), false, 'no request is recorded');
+
+  // A request recorded before the window grew is still refused at drain time, because the
+  // batch's own chunks are what decide the real size.
+  const roomy = new ContextWindow({ maxTokens: 100, collapseMinTokens: 0 });
+  registerContextWindow(roomy);
+  roomy.setCurrentItem('item one');
+  roomy.add({ role: 'user', content: 'do it' });
+  roomy.setCurrentItem(null);
+  const recorded = withSwitch('1', () => requestItemCollapse(['item one']));
+  roomy.add({ role: 'assistant', content: 'x'.repeat(400) });
+
+  const report = withSwitch('1', () => runItemCollapse());
+  if (recorded) {
+    assert.equal(report?.skipped, OVER_BUDGET, 'the drain refuses an over-budget window');
+    assert.deepEqual(report.collapsed, [], 'and collapses nothing');
+  }
+
+  assert.equal(hasChunkpaction(SESSION_ID), false, 'no capture was written for a skipped collapse');
+  assert.ok(window.chunks.length >= 2, 'the window is left verbatim for the compaction');
 
   clearContextWindow();
 });

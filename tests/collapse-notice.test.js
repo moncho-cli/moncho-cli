@@ -63,7 +63,7 @@ test.afterEach(() => {
 });
 /** A window holding one solved item's section plus an unattributed tail. */
 function windowWithOneSection() {
-  const window = new ContextWindow({ maxTokens: 1_000_000, monchoVersion: '0.25.1' });
+  const window = new ContextWindow({ maxTokens: 1_000_000, monchoVersion: '0.25.1', collapseMinTokens: 0 });
   window.setCurrentItem('wire the reader');
   window.addMany([
     { role: 'user', content: `${'x'.repeat(400)} do it` },

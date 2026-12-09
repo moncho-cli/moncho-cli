@@ -22,9 +22,9 @@ code:
   - path: tools/update_task.js
     symbols: [definition, execute]
   - path: app/item-collapse-runner.js
-    symbols: [requestItemCollapse, runItemCollapse, clearItemCollapseRequest]
+    symbols: [requestItemCollapse, runItemCollapse, clearItemCollapseRequest, OVER_BUDGET]
   - path: config/constants.js
-    symbols: [chunkpactionEnabled]
+    symbols: [chunkpactionEnabled, COLLAPSE_MIN_SECTION_TOKENS]
 tests:
   - path: tests/item-collapse.test.js
     cases:
@@ -46,3 +46,4 @@ tests:
       - the collapse switch is off unless CHUNKPACTION_ENABLED reads as a yes
       - with the switch off, a completing update_task asks for no collapse and none runs
       - a request recorded while on does not collapse once the switch is turned off
+      - a window already past its budget skips the collapse, and says so

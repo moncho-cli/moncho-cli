@@ -137,6 +137,40 @@ path untestable. `requestItemCollapse()` refuses while it is off, and
 `runItemCollapse()` re-checks at drain time, so a switch turned off between the call and
 its batch leaves the window alone rather than collapsing it one chunk later.
 
+## A collapse never runs when a compaction is already due
+
+Two rewrites of the same window have an order that matters. If the window is already past
+`CONTEXT_MAX_LENGTH`, the next model call compacts it — and that compaction evicts the
+very section a collapse would summarise. Collapsing first would write a capture, re-warm
+the provider's cache, and produce a summary the compaction throws away a call later. So
+`app/item-collapse-runner.js` refuses the collapse while
+`ContextWindow#needsCompaction()` is true, and reports it as `over-budget` instead of
+silently doing nothing: the shrink the user expected did not happen, and saying so is
+cheaper than letting it look like a failure. The check runs twice — when the collapse is
+asked for, and again when the batch drains it, because the batch's own chunks are what
+decide the window's real size and they land in between.
+
+## The size floor
+
+A section can be many chunks and still be small, which the other guards cannot express:
+two chunks of a hundred characters each pass `minChunks` and satisfy "smaller once
+summarised". A collapse re-warms everything after the section in the provider's cache, so
+below a floor it pays more than it saves. `COLLAPSE_MIN_SECTION_TOKENS`
+(`config/constants.js`) sets that floor, defaulting to 2000 tokens and removable with
+`0`, `off`, `none` or `unlimited`.
+
+The default is deliberately low, and the measurement is why. Solved sections are **not**
+small — p50 28.1k tokens, p90 84.3k across the archive — so the floor filters trivia
+rather than governing the common case, and there is no threshold in the 2k–32k range that
+separates a trivial population from a worthwhile one, because the population is not
+bimodal (`docs/metrics/item-collapse-sizing`). The knob exists for a window much smaller
+than the measured ones, not to tune the large case.
+
+The default lives in `ContextWindow` (`collapseMinTokens`), not in
+`collapseCompletedItems`, so the pure rule keeps its old behaviour for a caller that
+passes its own estimator and the wiring fixtures that prove capture and announcement
+wiring can opt out with `collapseMinTokens: 0`.
+
 ## See also
 
 - Implementation: `utils/item-collapse.js`, `app/context-window.js`,

@@ -236,6 +236,7 @@ export function buildCollapsedChunk(summary, { item, collapsedChunks = 0, captur
 export function collapseCompletedItems(chunks = [], items = [], {
   completed = [],
   minChunks = 2,
+  minTokens = 0,
   estimate = estimateMessagesTokens,
   writeCapture = null,
 } = {}) {
@@ -268,6 +269,9 @@ export function collapseCompletedItems(chunks = [], items = [], {
 
     const worthIt = done.has(item)
       && runChunks.length >= Math.max(2, Number(minChunks) || 2)
+      // A section can be many chunks and still be small; below the floor the rewrite
+      // re-warms the cache for a saving too small to cover it (`COLLAPSE_MIN_SECTION_TOKENS`).
+       && estimate(runChunks) >= minTokens
       // The whole window is never collapsed away: something has to remain to send.
       && !(index === 0 && end === list.length)
       && !cutsToolBatch(list, index, end);

@@ -33,6 +33,24 @@ function normalizeToolCalls(toolCalls) {
 }
 
 /**
+ * The share of the prompt the provider served from its prompt cache, or 0.
+ *
+ * Three spellings are in use and a provider announces itself by reporting one:
+ * OpenAI-compatible gateways put it under `prompt_tokens_details.cached_tokens`,
+ * Anthropic's spelling is `cache_read_input_tokens`, and DeepSeek keeps it top-level
+ * as `prompt_cache_hit_tokens`. Reporting nothing is 0 rather than null, because the
+ * caller's question — "how much of this prompt was discounted?" — has an answer even
+ * when the provider never says: none of it.
+ */
+function cachedPromptTokens(usage) {
+  const details = usage?.prompt_tokens_details;
+  const value = details?.cached_tokens
+    ?? usage?.prompt_cache_hit_tokens
+    ?? usage?.cache_read_input_tokens;
+  return Number(value) || 0;
+}
+
+/**
  * The token counters of one provider response, in one shape, or null.
  *
  * Providers spell usage differently — OpenAI-compatible APIs answer with
@@ -41,6 +59,10 @@ function normalizeToolCalls(toolCalls) {
  * only place that knows both. Returning **null** for a provider that reports
  * nothing is deliberate: the accounting layer must be able to tell an exact
  * count from its own estimate (`utils/usage-stats.js`).
+ *
+ * The cached share is **part of** `promptTokens`, never added beside it: a provider
+ * bills the whole prompt and discounts the cached part, so a caller that summed the
+ * two would double-count the window (`docs/context/token-accounting`).
  */
 export function normalizeUsage(data) {
   const usage = data?.usage || data?.message?.usage || null;
@@ -52,6 +74,7 @@ export function normalizeUsage(data) {
   const completionTokens = Number(completion) || 0;
   return {
     promptTokens,
+    cachedPromptTokens: cachedPromptTokens(usage),
     completionTokens,
     totalTokens: Number(usage?.total_tokens) || promptTokens + completionTokens,
   };

@@ -1,5 +1,5 @@
 import { formatRetryNotice } from './notice-overlay.js';
-import { recordProviderCall, totalUsage } from '../utils/usage-stats.js';
+import { recordProviderCall, totalUsage, DEFAULT_CALL_KIND } from '../utils/usage-stats.js';
 
 /**
  * The `ConversationManager`'s host-facing halves, kept out of the class.
@@ -84,8 +84,8 @@ export function announceRetry(host, report = {}) {
  * plus the answered text are the fallback — flagged as an estimate, never passed off
  * as exact (`docs/context/token-accounting`).
  */
-export function accountUsage(host, response, promptTokens = 0) {
-  return recordProviderCall(host.usage, host.model, { response, promptTokens });
+export function accountUsage(host, response, promptTokens = 0, kind = DEFAULT_CALL_KIND) {
+  return recordProviderCall(host.usage, host.model, { response, promptTokens, kind });
 }
 
 /**

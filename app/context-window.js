@@ -1,7 +1,8 @@
 import {
   CONTEXT_MAX_LENGTH,
   COMPACTION_OLD_RATIO,
-  COMPACTION_KEEP_RATIO
+  COMPACTION_KEEP_RATIO,
+  COLLAPSE_MIN_SECTION_TOKENS
 } from '../config/constants.js';
 import { compactChunks, needsCompaction } from '../utils/compaction.js';
 import { estimateRequestTokens, formatUsage } from '../utils/tokens.js';
@@ -57,6 +58,7 @@ export class ContextWindow {
 
   constructor({
     maxTokens = CONTEXT_MAX_LENGTH,
+    collapseMinTokens = COLLAPSE_MIN_SECTION_TOKENS,
     tools = () => [],
     configuredTokens = null,
     realTokens = null,
@@ -75,6 +77,7 @@ export class ContextWindow {
       ? monchoVersion.trim()
       : null;
     this.maxTokens = maxTokens;
+    this.collapseMinTokens = collapseMinTokens;
     this.getTools = typeof tools === 'function' ? tools : () => tools || [];
     // Where the limit came from (task.md item 3): a config override may differ
     // from the real total reported by the provider, and the UI shows both.
@@ -430,8 +433,12 @@ export class ContextWindow {
    * @param {(run: object) => (number|object|null)} [options.writeCapture] persists a run
    * @returns {{collapsed: object[], chunks: number}} what was collapsed and the new size
    */
-  collapseCompleted({ completed = [], writeCapture = null } = {}) {
-    const result = collapseCompletedItems(this.#chunks, this.#items, { completed, writeCapture });
+   collapseCompleted({ completed = [], writeCapture = null } = {}) {
+     const result = collapseCompletedItems(this.#chunks, this.#items, {
+       completed,
+       minTokens: this.collapseMinTokens ?? 0,
+       writeCapture,
+     });
     if (result.collapsed.length === 0) return { collapsed: [], chunks: this.#chunks.length };
     this.#chunks = result.chunks;
     this.#items = result.items;

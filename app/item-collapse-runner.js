@@ -25,8 +25,16 @@ import { maskChunks } from '../utils/secret-mask.js';
  * collapse: a run never drained collapses nothing.
  */
 
+/** Why a collapse was skipped: the window is already past its compaction budget. */
+export const OVER_BUDGET = 'over-budget';
+
 /** The item-completion a tool asked for, waiting for the batch to finish appending. */
 let pending = null;
+
+/** True when the window reports that a compaction is already due. */
+function overBudget(window) {
+  return typeof window.needsCompaction === 'function' && window.needsCompaction() === true;
+}
 
 /**
  * Ask for the finished item's section to be collapsed once the surrounding tool batch has
@@ -42,6 +50,10 @@ export function requestItemCollapse(completed = []) {
   const window = getContextWindow();
   if (!window || typeof window.collapseCompleted !== 'function') return false;
   if (!getSession()?.id) return false;
+  // A window already past its budget has a compaction coming at the next call, and that
+  // compaction evicts the very section a collapse would rewrite. Collapsing first would
+  // write a capture and invalidate the cache for a summary compaction then throws away.
+  if (overBudget(window)) return false;
 
   pending = { completed: [...completed] };
   return true;
@@ -72,6 +84,14 @@ export function runItemCollapse() {
 
   const session = getSession();
   if (!session?.id) return null;
+
+  // The batch's own chunks have just landed, so this is the first moment the window is
+  // whole *and* its real size is known. Over budget, the compaction at the next call wins
+  // and the collapse is skipped: it is reported rather than silently dropped, because a
+  // shrink the user expected and did not get is worth one line.
+  if (overBudget(window)) {
+    return { skipped: OVER_BUDGET, collapsed: [], chunks: window.chunks?.length ?? 0 };
+  }
 
   const report = window.collapseCompleted({
     completed: request.completed,

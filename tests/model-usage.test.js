@@ -61,8 +61,9 @@ process.env.OPENAI_BASE_URL = `http://127.0.0.1:${server.address().port}/v1/chat
 
 const { normalizeUsage } = await import('../api/ollama.js');
 const {
-  UNKNOWN_MODEL, emptyModelUsage, applyCall, applyTime, totalUsage, normalizeModelUsage,
-  formatUsageRow, formatUsageRows, estimateCallUsage, recordProviderCall, createUsageMeter,
+  UNKNOWN_MODEL, emptyModelUsage, emptyKindUsage, applyCall, applyTime, totalUsage, normalizeModelUsage,
+  formatUsageRow, formatUsageRows, formatKindRows, cacheHitRate, estimateCallUsage,
+  recordProviderCall, createUsageMeter, CALL_KINDS,
 } = await import('../utils/usage-stats.js');
 const {
   serializeSession, parseSession, formatSession, sessionUsage, writeSession, loadSession,
@@ -70,6 +71,7 @@ const {
 const { usageCommand, sessionsCommand, createCommandRegistry, runCommand } = await import('../app/commands.js');
 const { loadTools } = await import('../utils/tool-loader.js');
 const { ConversationManager } = await import('../app/conversation-manager.js');
+const { estimateMessagesTokens } = await import('../utils/tokens.js');
 
 const EXACT = { promptTokens: 100, completionTokens: 20, totalTokens: 120 };
 const ZERO = emptyModelUsage();
@@ -77,12 +79,31 @@ const ZERO = emptyModelUsage();
 test('normalizeUsage reads the OpenAI and Ollama counters and reports absence as null', () => {
   assert.deepEqual(
     normalizeUsage({ usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } }),
-    { promptTokens: 12, completionTokens: 3, totalTokens: 15 },
+    { promptTokens: 12, cachedPromptTokens: 0, completionTokens: 3, totalTokens: 15 },
   );
   // Ollama: flat counters, no total — it is summed, not left undefined
   assert.deepEqual(
     normalizeUsage({ prompt_eval_count: 40, eval_count: 8 }),
-    { promptTokens: 40, completionTokens: 8, totalTokens: 48 },
+    { promptTokens: 40, cachedPromptTokens: 0, completionTokens: 8, totalTokens: 48 },
+  );
+  // The cache share is part of the prompt, never beside it: a provider bills the whole
+  // prompt and discounts the cached part, so summing the two would double-count it.
+  const gateway = normalizeUsage({
+    usage: {
+      prompt_tokens: 1000,
+      completion_tokens: 50,
+      total_tokens: 1050,
+      prompt_tokens_details: { cached_tokens: 900 },
+    },
+  });
+  assert.equal(gateway.cachedPromptTokens, 900);
+  assert.equal(gateway.promptTokens, 1000, 'the cached share is inside the prompt, not added to it');
+  assert.equal(normalizeUsage({ usage: { prompt_tokens: 10, cache_read_input_tokens: 7 } }).cachedPromptTokens, 7);
+  assert.equal(normalizeUsage({ usage: { prompt_tokens: 10, prompt_cache_hit_tokens: 4 } }).cachedPromptTokens, 4);
+  assert.equal(
+    normalizeUsage({ usage: { prompt_tokens: 10, prompt_tokens_details: { cached_tokens: 99 } } }).cachedPromptTokens,
+    99,
+    'the parser reports what it saw; the accounting layer is where an impossible figure is clamped',
   );
   assert.equal(normalizeUsage({ message: { usage: { prompt_tokens: 5, total_tokens: 99 } } }).totalTokens, 99);
 
@@ -96,10 +117,17 @@ test('applyCall counts a call as exact or estimated and normalizeModelUsage repa
   let entry = applyCall(ZERO, { usage: EXACT });
   assert.deepEqual(entry, {
     requests: 1, exactRequests: 1, estimatedRequests: 0,
-    promptTokens: 100, completionTokens: 20, totalTokens: 120,
+    promptTokens: 100, cachedPromptTokens: 0, completionTokens: 20, totalTokens: 120,
     // the working time rides the same entry (utils/working-time.js): a call that
     // never had a clock ticking on it simply reports zero milliseconds
     thinkingMs: 0, toolMs: 0,
+    // every call is charged to a kind, and an unnamed kind is a main turn — the
+    // default is what keeps every caller that predates the index behaving as before
+    kinds: {
+      main: { requests: 1, promptTokens: 100, cachedPromptTokens: 0, completionTokens: 20 },
+      subagent: emptyKindUsage(),
+      compaction: emptyKindUsage(),
+    },
   });
 
   // a call with no provider counters is counted, then flagged as an estimate
@@ -135,7 +163,7 @@ test('the estimate fallback is used when the provider reports no counters', () =
   // 40 chars of answer / CHARS_PER_TOKEN (4) = 10 tokens
   assert.deepEqual(
     estimateCallUsage({ promptTokens: 50, completionText: 'x'.repeat(40) }),
-    { promptTokens: 50, completionTokens: 10, totalTokens: 60 },
+    { promptTokens: 50, cachedPromptTokens: 0, completionTokens: 10, totalTokens: 60 },
   );
 
   const meter = createUsageMeter();
@@ -233,9 +261,10 @@ test('applyTime/recordTime account the working time apart from the token counts'
 test('the session file stores the per-model table, and an older file without one still loads', () => {
   const usage = { 'ollama · qwen': { requests: 2, exactRequests: 1, estimatedRequests: 1, promptTokens: 10, completionTokens: 5, totalTokens: 15, thinkingMs: 4200, toolMs: 900 } };
   const session = serializeSession({ createdAt: new Date('2026-02-14T10:30:00.000Z'), chunks: [], usage });
-  assert.deepEqual(session.usage, usage, 'the table is part of the record');
-  assert.deepEqual(parseSession(formatSession(session)).usage, usage, 'and survives the round-trip');
-  assert.deepEqual(sessionUsage(session), usage);
+  const stored = normalizeModelUsage(usage);
+  assert.deepEqual(session.usage, stored, 'the table is part of the record');
+  assert.deepEqual(parseSession(formatSession(session)).usage, stored, 'and survives the round-trip');
+  assert.deepEqual(sessionUsage(session), stored);
 
   // a file written before the table existed is not refused: it simply has none
   const legacy = { version: 1, id: 'x', createdAt: '2026-02-14T10:30:00.000Z', chunks: [] };
@@ -246,7 +275,7 @@ test('the session file stores the per-model table, and an older file without one
   try {
     writeSession({ createdAt: new Date('2026-02-14T10:30:00.000Z'), chunks: [], usage }, { dir });
     const stored = loadSession('2026-02-14T10-30-00-000Z', { dir });
-    assert.deepEqual(sessionUsage(stored), usage, 'a resumed session reads its own counts back');
+    assert.deepEqual(sessionUsage(stored), normalizeModelUsage(usage), 'a resumed session reads its own counts back');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -259,6 +288,28 @@ test('/usage prints the per-model breakdown, and resuming a session seeds the me
   const fromContext = await usageCommand().run({ usage });
   assert.equal(fromContext.code, 'USAGE');
   assert.match(fromContext.lines.join('\n'), /openai · gpt — 2 request\(s\) \(all exact\)/);
+
+  // The kind rows and the cache share have to reach the command's own output, not
+  // only the formatter: /usage is where the operator reads them, and it is the whole
+  // point of the exercise that the hit rate stops being a dashboard screenshot.
+  const graded = {
+    'openai · gpt': {
+      requests: 2,
+      exactRequests: 2,
+      promptTokens: 1000,
+      cachedPromptTokens: 900,
+      completionTokens: 10,
+      totalTokens: 1010,
+      kinds: {
+        main: { requests: 1, promptTokens: 600, cachedPromptTokens: 600, completionTokens: 5 },
+        subagent: { requests: 1, promptTokens: 400, cachedPromptTokens: 300, completionTokens: 5 },
+      },
+    },
+  };
+  const gradedText = (await usageCommand().run({ usage: graded })).lines.join('\n');
+  assert.match(gradedText, /prompt 1\.00k \(90\.0% cached\)/, 'the row states the hit rate');
+  assert.match(gradedText, /main — 1 request\(s\) · prompt 600 \(100\.0% cached\)/);
+  assert.match(gradedText, /subagent — 1 request\(s\) · prompt 400 \(75\.0% cached\)/);
 
   const fromManager = await usageCommand().run({ manager: { usageTable: () => usage } });
   assert.deepEqual(fromManager.usage, normalizeModelUsage(usage), 'the live meter is the source');
@@ -303,6 +354,104 @@ test('the conversation loop records every call under the model that answered it'
   anonymous.recordUsage({ usage: EXACT });
   assert.deepEqual(Object.keys(anonymous.usageTable()), [UNKNOWN_MODEL]);
   assert.equal(anonymous.usageTable()[UNKNOWN_MODEL].totalTokens, 120);
+});
+
+test('the cache share is counted, clamped to the prompt and reported as a hit rate', () => {
+  // A call whose provider reported a cache hit: 900 of 1000 prompt tokens were served
+  // from the cache, so the row has to say so — this is the number that decides price.
+  const entry = applyCall(ZERO, {
+    usage: { promptTokens: 1000, cachedPromptTokens: 900, completionTokens: 50, totalTokens: 1050 },
+  });
+  assert.equal(entry.cachedPromptTokens, 900);
+  assert.equal(entry.promptTokens, 1000, 'the cached share is inside the prompt, never beside it');
+  assert.equal(cacheHitRate(entry), 90);
+
+  // A provider that contradicts itself must not produce a 120% hit rate.
+  const impossible = applyCall(ZERO, {
+    usage: { promptTokens: 100, cachedPromptTokens: 120, completionTokens: 10 },
+  });
+  assert.equal(impossible.cachedPromptTokens, 100, 'clamped to the prompt it was part of');
+  assert.equal(cacheHitRate(impossible), 100);
+
+  // No prompt at all reads as "unknown", which is not the same as a measured zero.
+  assert.equal(cacheHitRate(ZERO), null);
+  assert.equal(cacheHitRate(applyCall(ZERO, { usage: { promptTokens: 10, completionTokens: 1 } })), 0);
+
+  // The row states the rate only when something was cached, so a provider that reports
+  // no cache keeps exactly the row shape it had before this counter existed.
+  assert.match(
+    formatUsageRow('m', entry),
+    /prompt 1\.00k \(90\.0% cached\)/,
+    'the share is stated beside the prompt it belongs to',
+  );
+  assert.doesNotMatch(formatUsageRow('m', { requests: 1, exactRequests: 1, promptTokens: 100 }), /cached/);
+});
+
+test('every call is charged to a kind, so a main turn and a subagent are told apart', () => {
+  const entry = applyCall(applyCall(ZERO, { usage: EXACT, kind: 'subagent' }), { usage: EXACT });
+  assert.equal(entry.requests, 2);
+  assert.equal(entry.kinds.subagent.requests, 1, 'the fan-out is its own line');
+  assert.equal(entry.kinds.main.requests, 1, 'and an unnamed call is a main turn');
+  assert.equal(entry.kinds.compaction.requests, 0, 'no compaction summary was billed');
+
+  // An unrecognised kind falls back to the default instead of inventing a slot, so a
+  // caller with a typo cannot grow the table into a shape the schema does not know.
+  const typo = applyCall(ZERO, { usage: EXACT, kind: 'subgenet' });
+  assert.equal(typo.kinds.main.requests, 1);
+  assert.deepEqual(Object.keys(typo.kinds).sort(), [...CALL_KINDS].sort());
+
+  // The kinds add up to the row's own totals once every call was charged to one.
+  const summed = totalUsage({ m: entry });
+  assert.equal(summed.promptTokens, 200);
+  assert.equal(summed.kinds.main.promptTokens + summed.kinds.subagent.promptTokens, 200);
+
+  // Silent for kinds with no traffic: a session that used no subagent prints one line.
+  assert.deepEqual(formatKindRows(applyCall(ZERO, { usage: EXACT })), [
+    formatKindRows(applyCall(ZERO, { usage: EXACT }))[0],
+  ]);
+  assert.equal(formatKindRows(applyCall(ZERO, { usage: EXACT })).length, 1);
+
+  // A record written before the index existed still loads, with zeroed kinds.
+  const legacy = normalizeModelUsage({ 'old model': { requests: 3, promptTokens: 30 } });
+  assert.equal(legacy['old model'].requests, 3);
+  assert.equal(legacy['old model'].kinds.main.requests, 0, 'its calls are counted but carry no kind');
+});
+
+test('a subagent call reaches the session meter, charged to its own kind', async () => {
+  // The child goes straight to the provider, bypassing ConversationManager#callModel,
+  // so the host has to charge it on the way back. Without that seam a fan-out was
+  // invisible to the table, and a measurement comparing it would call it free.
+  const { toolFunctions } = await loadTools(() => {});
+  const manager = new ConversationManager(toolFunctions, () => [], () => null, {
+    log: () => {},
+    model: 'openai · stub-model',
+  });
+
+  const calls = [];
+  const fakeProvider = async (messages) => {
+    calls.push(messages);
+    return { message: { content: 'a child answer' }, usage: { promptTokens: 700, completionTokens: 30 } };
+  };
+  // The same shape main.js registers: meter into the manager, charge the subagent kind.
+  const childCallModel = (messages) => {
+    const promptTokens = estimateMessagesTokens(messages);
+    return Promise.resolve(fakeProvider(messages)).then((response) => {
+      manager.recordUsage(response, promptTokens, 'subagent');
+      return response;
+    });
+  };
+
+  await childCallModel([
+    { role: 'system', content: 'You are a read-only investigator.' },
+    { role: 'user', content: 'where is the cache configured?' },
+  ]);
+
+  const entry = manager.usageTable()['openai · stub-model'];
+  assert.equal(entry.requests, 1, 'the child call is billed to the session, not to nobody');
+  assert.equal(entry.kinds.subagent.requests, 1, 'and it is its own kind');
+  assert.equal(entry.kinds.main.requests, 0, 'a child is never confused with a main turn');
+  assert.equal(entry.cachedPromptTokens, 0, 'the fake reported no cache hit, which is a measured zero');
+  assert.equal(calls.length, 1);
 });
 
 test.after(() => {

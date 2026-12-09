@@ -91,13 +91,59 @@ resuming **continues** the counts instead of starting a second set beside them.
   process, and a resumed session reports the whole conversation, not just the part
   since it was reopened.
 
+## The cache share
+
+A prompt is not billed as one number. The provider discounts the part of it that
+repeats an earlier request, so the same 100k window can cost a tenth of another
+one — and a row that reported only `promptTokens` could not tell them apart. That
+is why every call carries two figures:
+
+- `cachedPromptTokens` is the share the provider **served from its prompt cache**;
+- it is **part of** `promptTokens`, never added beside it. The provider bills the
+  whole prompt and discounts the cached part, so summing the two would count the
+  window twice. The direct share is the remainder.
+- A provider contradicts itself when it reports more cached tokens than prompt
+  tokens; the figure is clamped to the prompt, because a row showing 120% cached
+  is worse than one showing 100%.
+- A provider that reports nothing is a **measured zero**, not an unknown: it
+  served none of the prompt from cache. An *estimate* also reports zero, because
+  claiming a hit on a call nobody reported would be a guess dressed as a reading.
+- `cacheHitRate()` reports the share as a percentage, and `null` when there was no
+  prompt at all — a fresh session reads differently from one that measured nothing.
+
+The rate is stated **inside the prompt field** of a row
+(`prompt 1.00k (90.0% cached)`) rather than as a new column, so a row from a
+provider that reports no cache keeps the shape it always had.
+
+## How the calls were spent
+
+The same token is not worth the same in every call. A main-turn call appends to
+the session's own prefix, so what it adds is re-sent with every later request; a
+compaction summary or a subagent's work happens in a request that touches no
+session prefix at all and can never hit its cache. Counting them together hides
+exactly the difference the table exists to show.
+
+- Every call is charged to one of `CALL_KINDS` (`utils/usage-stats.js`):
+  `main`, `subagent` or `compaction`. A call that names none is a **main** turn,
+  which is what keeps every caller predating the index behaving as before.
+- An unrecognised kind falls back to the default instead of inventing a slot, so
+  a typo cannot grow the table into a shape the schema does not know.
+- A subagent's calls are metered against the **session's own table and the
+  answering model**, charged to `subagent`. The child reaches the provider
+  directly rather than through the conversation manager, so without this seam a
+  fan-out cost nothing the session could see — and a measurement that cannot see
+  it would report `investigate` as free.
+- `formatKindRows()` prints one line per kind that saw traffic, and nothing for a
+  kind the record never charged: a session that used no subagent gains no lines.
+
 ## Reporting
 
 `/usage` (`app/commands.js#usageCommand`) prints one line per model, alphabetical
 so two runs can be compared line by line, with the exact/estimated split spelled
-out, and a total line when more than one model was used. An empty table says so
-instead of printing a table of zeros. The status bar keeps showing the *window*:
-the two views answer different questions and neither replaces the other.
+out, then a line per call kind, and a total when more than one model was used. An
+empty table says so instead of printing a table of zeros. The status bar keeps
+showing the *window*: the two views answer different questions and neither
+replaces the other.
 
 ## See also
 

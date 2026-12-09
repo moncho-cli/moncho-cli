@@ -5,7 +5,7 @@ import { registerContextWindow, registerTaskPulse } from '../utils/host.js';
 import { BRAND_VERSION } from './brand.js';
 import { createTaskPulse, formatPulseLimitNotice, formatPulseFailNotice, formatPulseWrapUpMessage } from '../utils/task-pulse.js';
 import { runDriftGate } from './drift-gate.js';
-import { createUsageMeter } from '../utils/usage-stats.js';
+import { createUsageMeter, DEFAULT_CALL_KIND } from '../utils/usage-stats.js';
 import { createWorkingClock } from '../utils/working-time.js';
 import { createCompactionRunner, createSummaryCallModel } from './compaction-runner.js';
 import { sessionBlockMessage } from '../utils/session-context.js';
@@ -162,7 +162,7 @@ export class ConversationManager {
       window: this.contextWindow,
       log: (line) => this.log(line),
       notify: () => this.notifyContextChange(),
-      callModel: createSummaryCallModel({ meter: (response, promptTokens) => this.recordUsage(response, promptTokens) }),
+      callModel: createSummaryCallModel({ meter: (response, promptTokens) => this.recordUsage(response, promptTokens, 'compaction') }),
       // The summariser is a provider call like any other, so it is timed like one
       // and its time is attributed to the model that answered.
       working: this.working,
@@ -226,8 +226,8 @@ export class ConversationManager {
    * used when it reports them, and the measured prompt plus answered text are the
    * fallback — flagged as an estimate, never passed off as exact.
    */
-  recordUsage(response, promptTokens = 0) {
-    return accountUsage(this, response, promptTokens);
+  recordUsage(response, promptTokens = 0, kind = DEFAULT_CALL_KIND) {
+    return accountUsage(this, response, promptTokens, kind);
   }
 
   /**

@@ -12,6 +12,14 @@ import { formatDuration } from './working-time.js';
  *
  *   - one entry per model, holding the request count and the prompt /
  *     completion / total tokens that model consumed;
+ *   - the entry keeps `direct` and `cached` side by side, because the two halves
+ *     of a prompt are billed differently: the direct share is re-sent and paid for
+ *     again on every call, the cached share is the stable prefix the provider
+ *     discounts. Their sum is `promptTokens`, so a row says how much of the
+ *     prompt was actually paid for rather than only how large the window is;
+ *   - `kinds` says how the calls that produced the row were spent — a main-turn
+ *     answer, a compaction summary, a subagent's work — since the same token can
+ *     be cheap in one and expensive in another;
  *   - an entry says how many of its calls were reported by the provider
  *     (`exactRequests`) and how many had to be estimated (`estimatedRequests`),
  *     because mixing the two silently would make a comparison a lie;
@@ -37,11 +45,31 @@ const COUNTERS = [
   'exactRequests',
   'estimatedRequests',
   'promptTokens',
+  'cachedPromptTokens',
   'completionTokens',
   'totalTokens',
   'thinkingMs',
   'toolMs',
 ];
+
+/**
+ * How a provider call was spent.
+ *
+ * The same token is not worth the same in every call: a main-turn call appends to
+ * the session's own prefix, so what it adds is re-sent for the rest of the session,
+ * while a compaction summary or a subagent's work happens in a request that touches
+ * no session prefix at all. Counting them together hides exactly the difference this
+ * table exists to show, so each call is charged to one of these.
+ */
+export const CALL_KINDS = ['main', 'subagent', 'compaction'];
+
+/** The kind a call is charged to when the caller names none. */
+export const DEFAULT_CALL_KIND = 'main';
+
+/** One of `CALL_KINDS`, or the default for anything unrecognised. */
+function toCallKind(kind) {
+  return CALL_KINDS.includes(kind) ? kind : DEFAULT_CALL_KIND;
+}
 
 /** A non-negative integer counter, or 0. */
 function toCount(value) {
@@ -56,11 +84,38 @@ export function emptyModelUsage() {
     exactRequests: 0,
     estimatedRequests: 0,
     promptTokens: 0,
+    cachedPromptTokens: 0,
     completionTokens: 0,
     totalTokens: 0,
     thinkingMs: 0,
     toolMs: 0,
+    kinds: emptyKindIndex(),
   };
+}
+
+/** One zero slot per call kind, so a model entry always has every kind to charge. */
+function emptyKindIndex() {
+  const index = {};
+  for (const kind of CALL_KINDS) index[kind] = emptyKindUsage();
+  return index;
+}
+
+/** The zero entry for one call kind. */
+export function emptyKindUsage() {
+  return {
+    requests: 0,
+    promptTokens: 0,
+    cachedPromptTokens: 0,
+    completionTokens: 0,
+  };
+}
+
+/** Coerce one stored kind entry into its counters, dropping anything unknown. */
+function sanitizeKind(raw) {
+  const entry = emptyKindUsage();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return entry;
+  for (const key of Object.keys(entry)) entry[key] = toCount(raw[key]);
+  return entry;
 }
 
 /** Coerce one stored entry into the counters, dropping anything unknown. */
@@ -68,6 +123,11 @@ function sanitizeEntry(raw) {
   const entry = emptyModelUsage();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return entry;
   for (const key of COUNTERS) entry[key] = toCount(raw[key]);
+  // A record written before the per-kind index existed has no `kinds`, and its calls
+  // are still counted: they stay in the model's own row and simply carry no kind.
+  if (raw.kinds && typeof raw.kinds === 'object' && !Array.isArray(raw.kinds)) {
+    for (const kind of CALL_KINDS) entry.kinds[kind] = sanitizeKind(raw.kinds[kind]);
+  }
   return entry;
 }
 
@@ -96,11 +156,19 @@ export function normalizeModelUsage(table = {}) {
  * `usage` is what the provider reported (exact); `estimated` is what the caller
  * worked out itself. A call with no `usage` is counted as estimated — never as
  * exact — so the two can always be told apart afterwards.
+ *
+ * `cachedPromptTokens` is the share of `promptTokens` the provider served from its
+ * prompt cache; it is **part of** the prompt, never added on top of it, so the direct
+ * share is the remainder. A provider that reports no cache answers sees a cache hit
+ * of zero against real prompt tokens, which is the honest reading.
  */
-export function applyCall(entry, { usage = null, estimated = null } = {}) {
+export function applyCall(entry, { usage = null, estimated = null, kind = DEFAULT_CALL_KIND } = {}) {
   const next = sanitizeEntry(entry);
   const source = usage || estimated || {};
   const promptTokens = toCount(source.promptTokens);
+  // Clamped to the prompt: a provider that reports a cache figure larger than the
+  // prompt it billed is self-contradictory, and the row must not show 120% cached.
+  const cachedPromptTokens = Math.min(toCount(source.cachedPromptTokens), promptTokens);
   const completionTokens = toCount(source.completionTokens);
   const totalTokens = toCount(source.totalTokens) || promptTokens + completionTokens;
 
@@ -108,8 +176,17 @@ export function applyCall(entry, { usage = null, estimated = null } = {}) {
   if (usage) next.exactRequests += 1;
   else next.estimatedRequests += 1;
   next.promptTokens += promptTokens;
+  next.cachedPromptTokens += cachedPromptTokens;
   next.completionTokens += completionTokens;
   next.totalTokens += totalTokens;
+
+  // The kinds are summed from the same call, so their tokens add up to the row's own
+  // once every call a record holds was charged to a kind.
+  const slot = next.kinds[toCallKind(kind)];
+  slot.requests += 1;
+  slot.promptTokens += promptTokens;
+  slot.cachedPromptTokens += cachedPromptTokens;
+  slot.completionTokens += completionTokens;
   return next;
 }
 
@@ -136,8 +213,26 @@ export function totalUsage(table = {}) {
   for (const entry of Object.values(normalized)) {
     models += 1;
     for (const key of COUNTERS) totals[key] += entry[key];
+    for (const kind of CALL_KINDS) {
+      const slot = totals.kinds[kind];
+      const source = entry.kinds[kind];
+      for (const key of Object.keys(slot)) slot[key] += source[key];
+    }
   }
   return { models, ...totals };
+}
+
+/**
+ * The cache hit rate of an entry, as a percentage of the prompt that was cached.
+ *
+ * Zero when the provider reported cache answers but nothing was cached — a fresh
+ * session pays everything direct — and `null` when no provider answered at all,
+ * which reads differently from a measured zero.
+ */
+export function cacheHitRate(entry) {
+  const row = sanitizeEntry(entry);
+  if (row.promptTokens <= 0) return null;
+  return (row.cachedPromptTokens / row.promptTokens) * 100;
 }
 
 /** One display line describing a model (or the totals) entry. */
@@ -146,7 +241,14 @@ export function formatUsageRow(name, entry) {
   const split = row.estimatedRequests === 0
     ? 'all exact'
     : `${row.exactRequests} exact, ${row.estimatedRequests} estimated`;
-  const line = `${name} — ${row.requests} request(s) (${split}) · prompt ${formatTokenCount(row.promptTokens)}`
+  // The cache share is stated beside the prompt it belongs to, because it is what
+  // decides the price of the row: `prompt 100.0k (90.0% cached)` cost a tenth of
+  // `prompt 100.0k` with no cache. Left out when nothing was cached, so a row from a
+  // provider that reports no cache keeps exactly the shape it always had.
+  const cached = row.cachedPromptTokens > 0
+    ? ` (${(cacheHitRate(row) ?? 0).toFixed(1)}% cached)`
+    : '';
+  const line = `${name} — ${row.requests} request(s) (${split}) · prompt ${formatTokenCount(row.promptTokens)}${cached}`
     + ` · completion ${formatTokenCount(row.completionTokens)} · total ${formatTokenCount(row.totalTokens)}`;
   // The working time is appended only when there is some: a table written before
   // the counter existed — or one a unit test only gave tokens to — keeps exactly
@@ -155,6 +257,28 @@ export function formatUsageRow(name, entry) {
   if (worked <= 0) return line;
   return `${line} · working ${formatDuration(worked)}`
     + ` (thinking ${formatDuration(row.thinkingMs)}, tools ${formatDuration(row.toolMs)})`;
+}
+
+/**
+ * One line per call kind that saw traffic, so a row can tell a main turn from a
+ * subagent's work from a compaction summary.
+ *
+ * Silent for every kind the record never charged: an older session, or one that used
+ * no subagent, prints nothing extra rather than lines of zeros.
+ */
+export function formatKindRows(entry, indent = '    ') {
+  const row = sanitizeEntry(entry);
+  const lines = [];
+  for (const kind of CALL_KINDS) {
+    const slot = row.kinds[kind];
+    if (slot.requests <= 0) continue;
+    const rate = slot.promptTokens > 0
+      ? (slot.cachedPromptTokens / slot.promptTokens) * 100
+      : 0;
+    lines.push(`${indent}${kind} — ${slot.requests} request(s) · prompt ${formatTokenCount(slot.promptTokens)}`
+      + ` (${rate.toFixed(1)}% cached) · completion ${formatTokenCount(slot.completionTokens)}`);
+  }
+  return lines;
 }
 
 /**
@@ -168,10 +292,16 @@ export function formatUsageRows(table = {}) {
   if (names.length === 0) return ['No provider call has been recorded in this session yet.'];
 
   const lines = ['Token usage per model (this session):'];
-  for (const name of names) lines.push(`  ${formatUsageRow(name, normalized[name])}`);
+  for (const name of names) {
+    lines.push(`  ${formatUsageRow(name, normalized[name])}`);
+    lines.push(...formatKindRows(normalized[name]));
+  }
 
   const totals = totalUsage(normalized);
-  if (totals.models > 1) lines.push(`  ${formatUsageRow('total', totals)}`);
+  if (totals.models > 1) {
+    lines.push(`  ${formatUsageRow('total', totals)}`);
+    lines.push(...formatKindRows(totals));
+  }
   return lines;
 }
 
@@ -251,6 +381,9 @@ export function estimateCallUsage({ promptTokens = 0, completionText = '' } = {}
   const completion = estimateTextTokens(completionText);
   return {
     promptTokens: prompt,
+    // An estimate cannot know what a provider would have cached, and claiming a hit
+    // would be a guess dressed as a measurement. Zero, and the row reads honestly.
+    cachedPromptTokens: 0,
     completionTokens: completion,
     totalTokens: prompt + completion,
   };
@@ -265,7 +398,7 @@ export function estimateCallUsage({ promptTokens = 0, completionText = '' } = {}
  * provider that reports nothing therefore lands in the table as an estimate
  * instead of being dropped.
  */
-export function recordProviderCall(meter, model, { response = null, promptTokens = 0 } = {}) {
+export function recordProviderCall(meter, model, { response = null, promptTokens = 0, kind = DEFAULT_CALL_KIND } = {}) {
   if (!meter || typeof meter.record !== 'function') return null;
   return meter.record(model, {
     usage: response?.usage || null,
@@ -273,5 +406,6 @@ export function recordProviderCall(meter, model, { response = null, promptTokens
       promptTokens,
       completionText: response?.message?.content ?? '',
     }),
+    kind,
   });
 }

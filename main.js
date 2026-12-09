@@ -13,6 +13,7 @@ import { createSkinSubchat } from './app/skin-subchat.js';
 import { createSkinProposer } from './app/skin-prompt.js';
 import { applyProjectSkin, currentSkin } from './app/skin-host.js';
 import { callOllama } from './api/ollama.js';
+import { estimateMessagesTokens } from './utils/tokens.js';
 import { createSessionMode } from './app/session-mode.js';
 import { toolsForMode, gateForMode, NUDELBLASE_TOOLS } from './app/mode-policy.js';
 import { createModeController } from './app/mode-controller.js';
@@ -381,8 +382,31 @@ async function main() {
     })
     : null;
   registerSubAgentService(createSubAgentService({
-    callModel: (messages, tools, signal, callOptions) =>
-      callOllama(messages, tools, false, signal, { ...callOptions, systemPrompt: false }),
+callModel: (messages, tools, signal, callOptions) => {
+        // A child call is a provider call like any other, so it is metered — against the
+        // session's own table and charged to the `subagent` kind, because it touches no
+        // chunk of the main window. Until this seam it reached no meter at all: the child
+        // path goes straight to the provider, bypassing `ConversationManager#callModel`,
+        // so `/usage` could not see what a fan-out cost.
+        const promptTokens = estimateMessagesTokens(messages);
+        const charge = (response) => {
+          try {
+            manager.recordUsage(response, promptTokens, 'subagent');
+          } catch {
+            // Accounting is presentation-adjacent: a meter that throws must never cost
+            // the child its answer.
+          }
+        };
+        let call = null;
+        try {
+          call = callOllama(messages, tools, false, signal, { ...callOptions, systemPrompt: false });
+          return call;
+        } finally {
+          // Counted whatever the answer was: a call that failed still cost the provider,
+          // and the prompt it sent is the estimate when no counters come back.
+          Promise.resolve(call).then(charge, () => charge(null));
+        }
+      },
     toolFunctions,
     getTools,
     getSignal: getAbortSignal,
