@@ -6,26 +6,20 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  *
  * `utils/host.js` holds **one** module-level `currentSession`, and the tracking store
  * (`utils/tracking-store.js`) resolves every path through it. That is right for one
- * conversation and wrong the moment a sub-agent runs beside it: a child's `update_task`
- * would rewrite the orchestrator's own `task.md`, and two children would clobber each
- * other — the exact corruption the sub-agent feature must never cause.
+ * conversation and wrong the moment a sub-agent runs beside it: a child's `update_task` would
+ * rewrite the orchestrator's own `task.md`, and two children would clobber each other. The fix
+ * is not a second global — that has the same problem, with two ways to be wrong — but to make
+ * the answer **per async task**: the orchestrator's turn runs under its own owner, each child
+ * under its own, and a plain tool call falls back to the registered top-level session. Node's
+ * `AsyncLocalStorage` follows the async call graph, so a child's tool call deep inside a
+ * `Promise.all` still sees the child, and the parent's own call never sees it.
  *
- * The fix is not a second global; a second global has the same problem, only now with two
- * ways to be wrong. It is to make the answer **per async task**: the orchestrator's turn
- * runs under its own owner, each child runs under its own, and a plain tool call — outside
- * any owner — falls back to the registered top-level session exactly as it did before. The
- * mechanism is Node's `AsyncLocalStorage`: it follows the async call graph, so a child's
- * tool call deep inside a `Promise.all` still sees the child, and the parent's own call
- * never sees it.
+ * The rule that keeps this safe is **fail closed**: a child that cannot find its own owner is
+ * refused (`NO_SESSION`), never falling back to the parent's pair — silently writing into the
+ * orchestrator's checklist is invisible and corrupts the plan the session drives itself from.
+ * So an owner carries its *own* `id`/`folder` and does not inherit the parent's.
  *
- * The one rule that keeps this safe is **fail closed**. A child that cannot find its own
- * owner must be refused (`NO_SESSION`), never fall back up to the parent's pair: silently
- * writing into the orchestrator's checklist is worse than a refused call, because it is
- * invisible and it corrupts the plan the session is driving itself from. So an owner
- * carries its *own* `id`/`folder` and does not inherit the parent's; absence is a refusal.
- *
- * Pure: it holds one `AsyncLocalStorage` and answers what is current. No filesystem, no
- * clock, no screen.
+ * Pure: one `AsyncLocalStorage`, answering what is current. No filesystem, no clock, no screen.
  */
 
 const storage = new AsyncLocalStorage();

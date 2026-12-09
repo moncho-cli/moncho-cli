@@ -2,49 +2,35 @@ import { formatRefusalLine } from './refusal-line.js';
 import { MUTATING_TOOLS } from './mode-policy.js';
 
 /**
- * The approach announcement: the rule that the prose seeding a turn comes with the calls
- * it introduces.
+ * The approach announcement: the rule that the prose seeding a turn comes with the calls it
+ * introduces.
  *
- * The backlog asks for something the model cannot be trusted to do on its own: "each
- * user message sent must be addressed at least 1 time before calling any tool
- * describing the approach to the next set of operations … this has to be
- * deterministic, not something we expect the model to understand to do on its own".
+ * The **seed** is one short statement of what was understood and what the next operations are,
+ * written once per turn, from which everything after it grows. It rides the **same** assistant
+ * message as the calls it introduces. `isApproachAnnouncement()` reads one message's `content`,
+ * and the turn loop latches the first real prose it sees, so every batch after the seed is an
+ * ordinary batch — a model cannot tell a "first" answer from a later one, but it *can* see
+ * whether it has stated an approach in the conversation in front of it.
  *
- * The **seed** is the shape of that: one short statement of what was understood and what
- * the next operations are, written once per turn, from which everything after it grows.
- * It rides the **same** assistant message as the calls it introduces, and it says nothing
- * about order — `isApproachAnnouncement()` reads one message's `content`, and the turn
- * loop latches the first real prose it sees, so every batch after the seed is an ordinary
- * batch. A model cannot tell a "first" answer from a later one, but it *can* see whether
- * it has stated an approach in the conversation in front of it, which is what makes the
- * rule actionable and the defect visible.
+ * The deterministic half lives in `app/turn-runner.js`, which reads each assistant message of a
+ * turn (`addressed`). This module is the *policy* it reads, kept apart so the rule, its wording
+ * and its bounds are values instead of branches buried in the loop.
  *
- * The deterministic half lives in `app/turn-runner.js`, which reads each assistant
- * message of a turn (`addressed`). This module is the *policy* it reads, kept apart so the
- * rule, its wording and its bounds are values instead of branches buried in the loop.
+ * **The rule is forgiving as well as deterministic**, split by what a batch would *do*:
  *
- * **The rule is forgiving as well as deterministic**, and the two halves are split by what
- * a batch would *do*:
+ *  - a seedless batch that would **mutate** something (`isMutatingBatch()`, off
+ *    `MUTATING_TOOLS`) is refused **whole** — the case the rule was built for, a turn that
+ *    opens with a write and never explains itself. `approachRefusal()` is the structured body
+ *    stored in each refused call's own `tool` chunk, so the provider's `tool_call_id` pairing
+ *    stays balanced; `needsApproach()` is its bound, because a refusal that could repeat
+ *    forever would let a stubborn model deadlock the turn.
+ *  - a seedless batch of **readers** is *not* refused: an agent that opens by reading the board
+ *    it was handed is orienting, not acting. It runs, and the turn counts a **seedless round**;
+ *    once `needsApproachAsk()` says the grace is spent, the host asks for the intent with a
+ *    deterministic `user` chunk (`APPROACH_INSTRUCTION`) rather than a refusal.
  *
- *  - `isApproachAnnouncement()` is the whole test — a message whose `content` is real
- *    prose carries the seed, and an empty or blank one asks for tools with what they are
- *    for left unsaid.
- *  - A seedless batch that would **mutate** something (`isMutatingBatch()`, off
- *    `MUTATING_TOOLS`) is refused **whole**: that is the case the rule was built for, a
- *    turn that opens with a write and never explains itself. `approachRefusal()` is the
- *    structured body stored in each refused call's own `tool` chunk, so the provider's
- *    `tool_call_id` pairing stays balanced and the model is told *what* to answer
- *    instead; `needsApproach()` is its bound, because a refusal that could repeat forever
- *    would let a stubborn model deadlock the turn.
- *  - A seedless batch of **readers** is *not* refused. An agent that opens by reading the
- *    board it was handed is orienting, not acting, and refusing it costs a round trip to
- *    say nothing. It runs, and the turn counts a **seedless round**; once
- *    `needsApproachAsk()` says the grace is spent, the host asks for the intent with a
- *    deterministic `user` chunk (`APPROACH_INSTRUCTION`) rather than a refusal — a prompt
- *    the model answers in its next message, which is the seed.
- *
- * The tool list stays **advertised** throughout: the point is not to hide the tools, it is
- * to have the seed say what they are for.
+ * The tool list stays **advertised** throughout: the point is not to hide the tools, it is to
+ * have the seed say what they are for.
  *
  * Pure: strings in, values out, no window, no provider, no terminal.
  *

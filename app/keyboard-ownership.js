@@ -1,45 +1,28 @@
 /**
  * Who owns the keyboard, and the one blessed lock that follows from it.
  *
- * A modal takes the keyboard while it is open: the keys it answers must not reach
- * the input box, the transcript, or the host's own bindings. Blessed offers a single
- * switch for that — `screen.lockKeys` — and it gates blessed's *own* dispatch
- * (`lib/widgets/screen.js`: the screen's keypress handler returns while it is true).
- * That same flag also returns early from blessed's **mouse** dispatcher, which is why
- * `unlockMouse()` below exists: a modal that keeps the keyboard and still wants the
- * pointer (a viewer the user selects text in) asks for the mouse back explicitly.
- * The lock does **not** gate the other program-level listeners: the host's
- * (`app/tui-keys.js`), which answers Escape and Tab for the whole program.
+ * A modal takes the keyboard while it is open: the keys it answers must not reach the input
+ * box, the transcript, or the host's own bindings. Blessed offers one switch for that —
+ * `screen.lockKeys` — which gates blessed's *own* dispatch, but also returns early from its
+ * **mouse** dispatcher (hence `unlockMouse()` below) and does **not** gate the host's own
+ * program-level listeners (`app/tui-keys.js`). So a lock alone is not ownership; two things
+ * are needed, and this module is both:
  *
- * So a lock alone is not ownership. Two things are needed, and this module is both:
+ *  - **the claim.** A modal claims the keyboard and every other component can ask who holds
+ *    it. The host asks before it answers Escape or Tab and stands down while a modal holds it:
+ *    Escape then cancels the modal instead of aborting the turn, and Tab moves the modal's
+ *    focus instead of cycling the mode.
+ *  - **the lease.** A claim is a *lease*, not a flag: the host takes one for the single event
+ *    it swallows, a modal for as long as it is open. The screen's lock is derived from the
+ *    leases, so a lease is never released by a holder that did not take it.
  *
- *  - **the claim.** A modal claims the keyboard, and every other component can ask
- *    who holds it. The host asks before it answers Escape or Tab, and stands down
- *    while a modal holds the keyboard: Escape then cancels the modal instead of
- *    aborting the running turn, and Tab moves the modal's focus instead of cycling
- *    the session mode. Neither happened before — a modal that closed on Escape also
- *    aborted the turn, because the host's listener ran on the very same key.
- *  - **the lease.** A claim is a *lease*, not a flag: the host takes one for the
- *    single event it swallows (so blessed cannot hand Escape to the focused
- *    textarea, which would end its read), and a modal takes one for as long as it is
- *    open. The screen's lock is derived from the leases, so a lease is never
- *    released by a holder that did not take it — the bug a boolean lock has, where
- *    the host's one-event unlock frees a modal that is still open.
+ * **A lease is released on the next tick, not in the middle of the event that ended it.** The
+ * key that closed the modal is still travelling through the program's listeners, and the modal
+ * is still the owner of *that* key, so `releaseKeyboardLater()` is how a modal lets go.
  *
- * **A lease is released on the next tick, not in the middle of the event that ended
- * it.** That is what makes the ownership total. The key that closed the modal is
- * still travelling through the program's listeners, and the modal is still the owner
- * of *that* key: the host must not also answer it, and blessed must not hand it to
- * the focused input box. So `releaseKeyboardLater()` is how a modal lets go — the
- * lease goes at the end of the event, not in the middle of it.
- *
- * The ledger is **per screen**: two screens can hold leases at the same time (a test
- * runs more than one), and the lock one screen carried before is restored to that
- * screen alone. A single global "previous lock" would restore the wrong screen's
- * lock and leave the other one locked for ever.
- *
- * Pure bookkeeping: no blessed, no screen, no terminal. The one impure act is
- * `applyKeyboardLock()`, which writes `screen.lockKeys`.
+ * The ledger is **per screen**: two screens can hold leases at once, and the lock one screen
+ * carried before is restored to that screen alone. Pure bookkeeping: no blessed, no screen, no
+ * terminal — the one impure act is writing `screen.lockKeys`.
  */
 
 /** The holder label a modal claims the keyboard under. */

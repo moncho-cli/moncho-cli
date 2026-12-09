@@ -3,23 +3,20 @@ import { isColorName, isBackgroundColorName } from '../utils/color-names.js';
 /**
  * **The** layer between a colour name and a blessed tag (`docs/interface/skins`).
  *
- * Every row the transcript paints asks this module for its tag instead of writing
- * `{${color}-fg}` by hand, for two reasons that are both bug reports:
+ * Every painted row asks this module for its tag instead of writing `{${color}-fg}` by hand,
+ * for two reasons that are both bug reports:
  *
- *  1. **A skin has to reach every colour.** When a paint site interpolated a literal
- *     (`{cyan-fg}` for a fence, a file delimiter, a table frame or a quote), that colour
- *     was frozen at render time and no skin could move it — the look "saved and applied"
- *     while most of the screen stayed exactly as it was. A site now names a **palette
- *     key** (`{@frame-fg}`), which `resolveTags()` turns into the live value at *paint*
- *     time, so repainting the transcript repaints those rows too.
- *  2. **An unknown colour must never become a tag.** Blessed prints a tag it cannot
- *     resolve **literally** — `{orange-fg}` lands on screen as text — so a colour that is
- *     not in the vocabulary is caught here, in one place, instead of at a dozen call
- *     sites. `fgTag()` refuses it and falls back to the shipped default.
+ *  1. **A skin has to reach every colour.** A paint site that interpolated a literal
+ *     (`{cyan-fg}`) froze that colour at render time and no skin could move it. A site now
+ *     names a **palette key** (`{@frame-fg}`), which `resolveTags()` turns into the live value
+ *     at *paint* time, so repainting the transcript repaints those rows too.
+ *  2. **An unknown colour must never become a tag.** Blessed prints a tag it cannot resolve
+ *     **literally**, so a colour outside the vocabulary is caught here, in one place, and
+ *     `fgTag()` falls back to the shipped default.
  *
- * The symbolic form uses `@` so it can never collide with a blessed tag: blessed's own
- * parser accepts `[\w\-,;!#]*` between braces, and `@` is not in that set, so an
- * unresolved symbolic tag is inert rather than a literal on screen.
+ * The symbolic form uses `@` so it can never collide with a blessed tag: blessed's parser
+ * accepts `[\w\-,;!#]*` between braces, and `@` is not in that set, so an unresolved symbolic
+ * tag is inert rather than a literal on screen.
  */
 
 /** A symbolic tag: `{@frame-fg}`, `{/@quote-fg}`, `{@bullet-fg}`. */

@@ -1,28 +1,20 @@
 /**
- * The `run_bash` palette, and how a configured one is resolved
- * (`docs/agent/command-sandbox`).
+ * The `run_bash` palette, and how a configured one is resolved (`docs/agent/command-sandbox`).
  *
  * The allow-list is a **default**, not a constant: `RUN_BASH_ALLOWED` names the binaries the
- * palette holds. This module is only the resolution rule, kept pure so it can be proved
- * without an environment, a sandbox or a spawn.
+ * palette holds. This module is only the resolution rule, kept pure so it can be proved without
+ * an environment, a sandbox or a spawn. Two properties carry it:
  *
- * The rule is deliberately the weakest kind of configuration, because the palette is the
- * most dangerous knob in the harness. Two properties carry it:
- *
- *  - **a value that parses to nothing is not an empty palette.** Empty, whitespace, or a
- *    string of separators is treated as *unset*, and the defaults stand. A harness that
- *    answered "no commands at all" to a typo would look like a broken sandbox rather than a
- *    configured one, and the difference between the two is not visible from the refusal.
+ *  - **a value that parses to nothing is not an empty palette.** Empty, whitespace, or a string
+ *    of separators is treated as *unset*, and the defaults stand — a harness that answered "no
+ *    commands at all" to a typo would look like a broken sandbox rather than a configured one.
  *  - **a name is a bare word.** A token with a slash, whitespace or a shell metacharacter is
- *    dropped rather than kept: the palette is matched against the *first token* of a command
- *    line, where a name like `../bin/sh` could never be matched anyway. Dropping it is the
- *    difference between a knob that does nothing and a knob that pretends to work.
+ *    dropped: the palette is matched against the *first token* of a command line, where
+ *    `../bin/sh` could never be matched anyway.
  *
- * **This is not a security boundary.** It is a capability boundary at most. The agent runs
- * with its own uid's permissions in a workspace it is meant to change, and the fence that
- * matters is the container and the mount set (`docs/agent/host-fence`); the palette sits
- * inside that fence. Widening the palette widens what the agent can *conveniently* do, not
- * what it is *permitted* to do.
+ * **This is not a security boundary**, only a capability one. The fence that matters is the
+ * container and the mount set (`docs/agent/host-fence`); widening the palette widens what the
+ * agent can *conveniently* do, not what it is *permitted* to do.
  */
 
 /**

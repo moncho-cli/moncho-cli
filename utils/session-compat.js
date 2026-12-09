@@ -4,31 +4,23 @@ import { parseSemver, semverRank } from './version-bump.js';
  * Which sessions a build may open, and the migrations that carry the rest forward
  * (`docs/runtime/session-compat`).
  *
- * A session records the version that last wrote it (`docs/runtime/session-version`), and
- * the rule used to be strict equality of the two strings. Equality is right about the one
- * thing that must never happen — an **older** build opening bytes a newer one wrote, then
- * saving them in a shape the older build can no longer read — and wrong about almost
- * everything else: a patch release that touched a prompt or a doc refuses every session
- * on the disk for no reason at all. That is the friction this module exists to remove.
+ * A session records the version that last wrote it (`docs/runtime/session-version`), and the
+ * rule used to be strict equality. Equality is right about the one thing that must never
+ * happen — an **older** build opening bytes a newer one wrote — and wrong about almost
+ * everything else: a patch release that touched a prompt or a doc refuses every session on the
+ * disk for nothing.
  *
- * The relaxation is a **compatibility era**, and the two rules keep the door shut between
- * them:
+ * The relaxation is a **compatibility era**, and two rules keep the door shut between them: a
+ * pin **newer** than the running build is refused always (there is no un-migration, because the
+ * newer build already wrote these bytes), while a pin **older** is openable while nothing
+ * between the two declares a break. Everything else follows from the break list below: a break
+ * is a release that really did make older bytes unreadable, and it carries the pure
+ * `record -> record` migration that crosses it — so an "incompatible" session becomes an
+ * *upgradeable* one wherever a migration exists, and falls back to the refusal of yesterday
+ * where it does not.
  *
- *  - a pin **newer** than the running build is refused, always. Ordering answers this and
- *    no table can override it: there is no un-migration, because the newer build has
- *    already read and written the conversation.
- *  - a pin **older** than the running build is openable while nothing between the two
- *    declares a break. That is the whole change: releases that did not break
- *    compatibility stop costing the user their history.
- *
- * Everything else follows from the break list below. A break is a release that really did
- * make older bytes unreadable, and it carries the function that crosses it — a pure
- * `record -> record` migration, so an "incompatible" session becomes an *upgradeable* one
- * wherever a migration exists and falls back to the refusal of yesterday where it does
- * not.
- *
- * Pure and terminal-free, like the pin it extends: no `fs`, no screen, no clock. Every
- * rule here is provable on two literals.
+ * Pure and terminal-free, like the pin it extends: no `fs`, no screen, no clock. Every rule
+ * here is provable on two literals.
  *
  * @see docs/runtime/session-compat
  */

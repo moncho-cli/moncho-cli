@@ -2,9 +2,6 @@
  * The pure half of transcript scrolling: how far a gesture moves the view, and
  * whether an arriving message may move it at all.
  *
- * Split out of `app/transcript-view.js` (which was at its line budget) so the
- * numbers and the rule stay readable next to each other; the view imports and
- * re-exports every symbol here, so an importer cannot tell the difference.
  * Terminal-free, so each rule is unit tested without a widget.
  *
  * @see docs/interface/transcript-scroll, docs/interface/transcript-smooth-scroll

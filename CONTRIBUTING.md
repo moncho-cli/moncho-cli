@@ -176,6 +176,10 @@ takes a couple of seconds.
 - ES modules, no build step, no transpiler.
 - One responsibility per module, and a comment that says why rather than what.
 - A behaviour belongs in the spec, not in a comment that will drift.
+- Keep comment lines under the configured `COMMENT_RATIO` (default 100% of code lines: a
+  comment may not outnumber the code it explains): the ceiling is rendered into the agent
+  prompt, so the model and the maintainer read the same number.
+  `node scripts/comment-report.mjs` measures the tree against it.
 - A shell script must parse under `bash -n`; `make check-shell` runs that over every
   script that ships.
 

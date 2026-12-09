@@ -3,31 +3,18 @@ import { STAMP_RE } from './transcript-stamp.js';
 import { stripTags } from './paint-tags.js';
 
 /**
- * The **sticky last user message**: the prompt the work is being done for, kept at the top
- * of the conversation while the reader scrolls back through the agent's output.
+ * The **sticky last user message**: the prompt the work is being done for, kept at the top of
+ * the conversation while the reader scrolls back through the agent's output.
  *
- * The backlog puts the behaviour in one sentence:
+ * Three facts, and this module owns all of them: **which** prompt is the last one — the newest
+ * entry on the `user` side, which the transcript already records for the prose band
+ * (`docs/interface/prose-bands`); **when** it is shown — only once it has scrolled off the top,
+ * because while the real row is on screen a pinned copy would say the same thing twice; and
+ * **what** the row says — its timestamp and the prompt's first line, fitted to the width.
  *
- * > as the conversation scrolls upwards, the last user message should be kept stickied in
- * > the top position, with the timestamp, like, it should stop there, if the user sends a
- * > new message, when that new message enters the conversation the previous one is
- * > released and the new one will eventually occupy that first position again when it
- * > scrolls enough
- *
- * So there are exactly three facts, and this module owns all of them:
- *
- *  - **which** prompt is the last one — the newest entry on the `user` side of the
- *    dialogue, which the transcript already records for the prose band
- *    (`docs/interface/prose-bands`);
- *  - **when** it should be shown — only once it has scrolled off the top, because while
- *    the real row is on screen a pinned copy would say the same thing twice;
- *  - **what** the pinned row says — its timestamp and the first line of the prompt, fitted
- *    to the width the region really has.
- *
- * Pure: the caller reads its own widget's numbers and passes them in, so every rule is
- * unit tested without a terminal (`app/sticky-bar.js` is the widget binding). Presentation
- * only: the row is a *view* of an entry that is already in the transcript, so it is never
- * a chunk, never in a session file and never reaches the model.
+ * Pure: the caller reads its own widget's numbers and passes them in, so every rule is unit
+ * tested without a terminal (`app/sticky-bar.js` is the widget binding). Presentation only: the
+ * row is a *view* of an entry already in the transcript, never a chunk, never in a session file.
  */
 
 /** The glyph that opens the pinned row, so it reads as chrome and not as the message. */

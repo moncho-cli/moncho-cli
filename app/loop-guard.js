@@ -1,27 +1,21 @@
 /**
- * The work-mode loop guard: the rule that a turn does not hand control back to the user
- * while `task.md` still has unchecked items, unless the model says it needs them.
+ * The work-mode loop guard: the rule that a turn does not hand control back to the user while
+ * `task.md` still has unchecked items, unless the model says it needs them.
  *
- * In work mode the checklist *is* the plan, and a turn that stops with items pending is a
- * turn that stopped early. The failure this guards against is a model that ends its reply
- * asking a question — or simply summarising — while four unchecked items sit in `task.md`.
- * Leaving the loop there is exactly the wrong move: nothing is finished, and the user is
- * asked to do the one thing the drive exists to avoid.
- *
- * So the guard asks **one** question before the session returns to the keyboard: with items
- * still pending and no stated need, the model is re-prompted to confirm — is it sure it needs
- * the user, or is there something left to address? Only when the model says it needs them (by
- * carrying `NEEDS_USER_MARKER`), or the list is finished, does the session go quiet.
+ * In work mode the checklist *is* the plan, and a turn that stops with items pending stopped
+ * early. So the guard asks **one** question before the session returns to the keyboard: with
+ * items still pending and no stated need, the model is re-prompted to confirm — is it sure it
+ * needs the user, or is there something left to address? Only when the model carries
+ * `NEEDS_USER_MARKER`, or the list is finished, does the session go quiet.
  *
  * The marker is the *only* way to say "I need the user": a reply that merely stops is not a
- * request for help, and the guard would otherwise be trivially defeated by a model that
- * simply does not answer the question. It is a small, explicit, machine-checkable token —
- * `[NEEDS_USER]` — so the decision is deterministic rather than a judgement about prose.
+ * request for help, and the guard would otherwise be defeated by a model that simply does not
+ * answer. It is a small, machine-checkable token — `[NEEDS_USER]` — so the decision is
+ * deterministic rather than a judgement about prose.
  *
- * It is bounded, for the same reason `app/approach-gate.js` is: a model that never emits the
- * marker and never finishes the list would otherwise loop at full provider cost forever.
- * After `max` re-asks the guard stands down and says so (`LOOP_REASK_EXHAUSTED_NOTICE`),
- * leaving the lock on and the keyboard in charge — the user decides whether to retry.
+ * Bounded, for the same reason `app/approach-gate.js` is: after `max` re-asks the guard stands
+ * down and says so (`LOOP_REASK_EXHAUSTED_NOTICE`), leaving the lock on and the keyboard in
+ * charge.
  *
  * Pure: strings and item lists in, values out. No window, no provider, no terminal.
  *

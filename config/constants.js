@@ -754,6 +754,43 @@ export const FILE_LINE_LIMIT_DEFAULT = 1000;
  * environment variable can never disable the rule or invert it.
  */
 export const FILE_LINE_LIMIT = toPositiveInt(process.env.FILE_LINE_LIMIT, FILE_LINE_LIMIT_DEFAULT);
+/**
+ * The default comment budget: comment lines as a share of code lines.
+ *
+ * One comment line per line of code — a comment may not **outnumber** the code it
+ * explains. The number is a **default**, not a constant: it is the fallback for a
+ * configuration that is absent or unusable, and it is what the agent prompt says when
+ * nobody configured otherwise.
+ */
+export const COMMENT_RATIO_DEFAULT = 1;
+/**
+ * A usable comment ratio: a fraction in (0, 1], else `fallback`, else the default.
+ *
+ * The one reading of the knob, shared by the configured constant and the rendering module
+ * (`utils/comment-budget.js` re-exports it). A value above 1 is a **percentage** — `50` and
+ * `50%` both mean a half — so `1` and `100%` both mean "a comment may not outnumber the
+ * code it explains". Anything else falls back, so a typo can never remove the ceiling.
+ */
+export function normalizeCommentRatio(value, fallback = COMMENT_RATIO_DEFAULT) {
+  const parse = (input) => {
+    const raw = String(input ?? '').trim();
+    if (raw === '') return null;
+    const percent = raw.endsWith('%');
+    const parsed = Number.parseFloat(percent ? raw.slice(0, -1) : raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    const ratio = percent || parsed > 1 ? parsed / 100 : parsed;
+    return ratio > 0 && ratio <= 1 ? ratio : null;
+  };
+  return parse(value) ?? parse(fallback) ?? COMMENT_RATIO_DEFAULT;
+}
+/**
+ * How much of a file may be comment before it is telling a story.
+ *
+ * Configurable through `COMMENT_RATIO` (`0.5`, `50` and `50%` all mean the same), because
+ * the right share is a project's decision. Normalised by `normalizeCommentRatio` above, so
+ * a broken value can never remove the ceiling.
+ */
+export const COMMENT_RATIO = normalizeCommentRatio(process.env.COMMENT_RATIO, COMMENT_RATIO_DEFAULT);
 /** The guidance a refused call carries, so the model can correct itself. */
 export const TOO_MANY_TOOL_CALLS_GUIDANCE =
   `Ask for at most ${MAX_PARALLEL_TOOL_CALLS} tools at a time and wait for their results before the next batch.`;

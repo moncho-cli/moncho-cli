@@ -1,37 +1,25 @@
 /**
- * One colour per *family* of tool operation (task-backlog: "use different colors for
- * read, write, and bash type of operations so they are easy trackable in the
- * conversation at a glance").
+ * One colour per *family* of tool operation, so a transcript of a dozen tool rows can be read
+ * at a glance: looking at something, changing something, or running a command.
  *
- * `app/theme.js` answers "what kind of row is this" — the user's echo, a tool call, a
- * context notice — and one colour per kind is not enough for the busiest kind of them
- * all. A transcript holds a dozen tool rows in a row, and the reader wants to see at a
- * glance *what the agent is doing*: looking at something, changing something, or
- * running a command. So the tool kind is subdivided here:
+ * `app/theme.js` answers "what kind of row is this", and one colour per kind is not enough for
+ * the busiest kind of them all, so the tool kind is subdivided here:
  *
- * | family  | tools                                        | colour       | reads as             |
- * | ------- | -------------------------------------------- | ------------ | -------------------- |
- * | `read`  | `read_file`, `hint_file`, `blob`, `grep`, `read_capture`, `read_image`, `web_fetch`, `web_search` | bright cyan | looking, no change |
- * | `write` | `write_file`, `edit_file`, `delete_file`, `write_plan_md`, `edit_plan_md` | green | the tree changed |
- * | `bash`  | `run_bash`, `run_npm`                        | yellow       | a process ran        |
- * | `other` | `update_task`, `compact_context`, anything unknown | yellow | neither of the above |
+ * | family  | tools                                        | colour       |
+ * | ------- | -------------------------------------------- | ------------ |
+ * | `read`  | `read_file`, `hint_file`, `blob`, `grep`, `read_capture`, `read_image`, `web_fetch`, `web_search` | bright cyan |
+ * | `write` | `write_file`, `edit_file`, `delete_file`, `write_plan_md`, `edit_plan_md` | green |
+ * | `bash`  | `run_bash`, `run_npm`                        | yellow       |
+ * | `other` | `update_task`, `compact_context`, anything unknown | yellow |
  *
- * Three decisions worth naming:
+ * Three decisions: **`read` is bright cyan, not plain cyan**, because plain cyan is already the
+ * user's own echo and the bright variant also matches the delimiter a read returns; **`write` is
+ * plain green**, deliberately not the bright green of a `[Tracking]` row, so a milestone is
+ * never mistaken for an edit; and **`other` keeps the historical yellow**, which `bash` shares
+ * on purpose.
  *
- *  - **`read` is bright cyan, not plain cyan.** Plain cyan is already the user's own
- *    echo (`CONVERSATION_COLORS.user`), and "what I asked" must not read as "what the
- *    agent looked at"; the bright variant is also the colour `app/tui-render.js`
- *    gives the `<file relative_path="…">` / `<grep …>` delimiter a read returns, so a
- *    read and its own output read as one block instead of two unrelated colours.
- *  - **`write` is plain green**, deliberately not the bright green of a `[Tracking]`
- *    row: the two sit next to each other, and a milestone (`docs/interface/tracking-notice`)
- *    must never be mistaken for an edit.
- *  - **`other` keeps the historical yellow**, so a tool nobody classified looks exactly
- *    like it always did. `bash` shares that yellow on purpose: it is the family the
- *    colour came from, and a shell is the tool a reader least needs an extra cue for.
- *
- * Pure and terminal-free: names in, blessed tag colour names out, so the mapping is
- * unit tested without a terminal.
+ * Pure and terminal-free: names in, blessed tag colour names out, so the mapping is unit tested
+ * without a terminal.
  */
 
 /**

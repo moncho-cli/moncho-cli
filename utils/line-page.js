@@ -2,28 +2,14 @@
  * One page of a text file, measured in **lines**.
  *
  * Both read tools page the same way — `tools/read_file.js` for the bytes and
- * `tools/hint_file.js` for the sketch — so the arithmetic lives here once and the two
- * can never disagree about what "lines 3 to 8" means.
+ * `tools/hint_file.js` for the sketch — so the arithmetic lives here once and the two cannot
+ * disagree about what "lines 3 to 8" means. Three rules make the answer unambiguous:
  *
- * The band used to be described in two coordinate systems at once: `offset`/`limit`
- * counted *characters* while the `<file … from=… to=… lines=…>` delimiter reported
- * *lines* (task-backlog item 63). A page therefore started at a character inside a line
- * and was labelled as if that line were complete, so the model could not compute its next
- * `offset` from what it had been told, and a page of a long file came back as
- * `from=9 to=12` — a whole-line range that was really a 300-character slice.
- *
- * A line is the metric a reader and an editor both think in: `edit_file` refuses a search
- * whose text does not match, `grep` answers in `path:line`, and the model's own notes are
- * written as "line 47". So the page counts lines and nothing here can be off by a
- * character. Three rules make the answer unambiguous:
- *
- *  - **`offset` is a 1-based line number** (the first line is 1), and a negative offset
- *    counts back from the last line — `-1` is the final line, not the bytes before the
- *    final newline;
+ *  - **`offset` is a 1-based line number**, and a negative offset counts back from the last
+ *    line — `-1` is the final line, not the bytes before the final newline;
  *  - **`limit` is a number of lines**, and omitted means "to the end of the file";
- *  - **the page is whole lines**, so `from` and the numbered body cannot disagree, and a
- *    page that starts past the end is reported empty rather than clamped onto some other
- *    region the caller never asked for.
+ *  - **the page is whole lines**, so `from` and the numbered body cannot disagree, and a page
+ *    that starts past the end is reported empty rather than clamped onto some other region.
  *
  * Pure text in, text out: no filesystem, no tool, so every rule is unit tested directly.
  */

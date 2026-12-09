@@ -1,4 +1,4 @@
-import { BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, THINKING_FILE as THINKING_TARGET, FILE_LINE_LIMIT, USER_AGENT, sessionAffinityEnabled, maintainerMode } from '../config/constants.js';
+import { BASE_URL, API_KEY, MODEL, MODEL_TEMPERATURE, OLLAMA_MAX_TOKENS, THINKING_FILE as THINKING_TARGET, FILE_LINE_LIMIT, COMMENT_RATIO, USER_AGENT, sessionAffinityEnabled, maintainerMode } from '../config/constants.js';
 import { logEvent } from '../utils/logger.js';
 import { maskMessages, maskSecrets } from '../utils/secret-mask.js';
 import { resolveProjectPath } from '../utils/path-safety.js';
@@ -7,6 +7,7 @@ import { normalizeResponse } from './provider-response.js';
 import { readStream } from './stream-reader.js';
 import { applyImages } from './image-content.js';
 import { renderFileLineLimit, unresolvedPlaceholders } from '../utils/file-size-budget.js';
+import { renderCommentRatio, unresolvedCommentPlaceholders } from '../utils/comment-budget.js';
 import { providerThrottle, retryDelayMs, parseRetryAfter } from '../utils/provider-throttle.js';
 import { getSession } from '../utils/host.js';
 import { sessionDir, sessionAffinityKey } from '../utils/session-store.js';
@@ -80,12 +81,15 @@ async function loadSystemPrompt() {
   const promptPath = path.join(__dirname, '..', 'config', 'prompt.md');
   try {
     const raw = fs.readFileSync(promptPath, 'utf-8').trim();
-    // The file size budget is **configured** (`FILE_LINE_LIMIT`), and the prompt is
-    // where the model reads it — so the configured numbers are rendered into the
-    // prompt here. A placeholder that survived would tell the model nothing, so it
-    // is reported rather than shipped.
-    const prompt = renderFileLineLimit(raw, { limit: FILE_LINE_LIMIT });
-    const unresolved = unresolvedPlaceholders(prompt);
+    // Two budgets are **configured** (`FILE_LINE_LIMIT`, `COMMENT_RATIO`), and the prompt
+    // is where the model reads them — so the configured numbers are rendered into the
+    // prompt here. A placeholder that survived would tell the model nothing, so it is
+    // reported rather than shipped.
+    const prompt = renderCommentRatio(
+      renderFileLineLimit(raw, { limit: FILE_LINE_LIMIT }),
+      { ratio: COMMENT_RATIO },
+    );
+    const unresolved = [...unresolvedPlaceholders(prompt), ...unresolvedCommentPlaceholders(prompt)];
     if (unresolved.length > 0) {
       logEvent('error', 'provider', 'the agent prompt still carries an unrendered placeholder', {
         placeholders: unresolved,

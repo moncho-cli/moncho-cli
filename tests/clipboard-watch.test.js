@@ -258,8 +258,11 @@ test('the watcher starts only where a clipboard tool exists, and stop is idempot
         `printf 'pid=%s\\n' "\${CLIPBOARD_WATCH_PID:-none}"`,
         `watcher="$(cat ${JSON.stringify(pidfile)})"`,
         `clipboard_watch_stop ${JSON.stringify(pidfile)}`,
-        // The kill must really have ended it: /proc is the honest check.
-        `sleep 0.3`,
+        // The kill must really have ended it: /proc is the honest check. Poll for the exit
+        // rather than sleep a fixed span — under load the watcher outlived a fixed sleep,
+        // which made this case flaky. The bound is generous and the loop leaves as soon as
+        // the process is gone.
+        `for _ in $(seq 1 100); do kill -0 "$watcher" 2>/dev/null || break; sleep 0.05; done`,
         `if kill -0 "$watcher" 2>/dev/null; then echo 'still-alive'; else echo 'watcher-gone'; fi`,
         `[ -f ${JSON.stringify(pidfile)} ] && echo 'pidfile-kept' || echo 'pidfile-gone'`,
         // Idempotent: a second stop does nothing and still succeeds.

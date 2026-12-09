@@ -1,21 +1,18 @@
 /**
- * The host half of the `Tab` binding: it drives the session mode and routes a
- * refusal where the user can see it.
+ * The host half of the `Tab` binding: it drives the session mode and routes a refusal where
+ * the user can see it.
  *
- * `app/tui-keys.js` decides *that* a tab was pressed and which way it walks, but it
- * holds no state and paints nothing — it reports the direction to an `onCycleMode`
- * hook. This module is that hook's body: it calls `app/session-mode.js#createSessionMode`
- * and, when the `work:on` lock refuses the move, hands the machine's own
- * `WORK_LOCK_NOTICE` to a `notify(kind, text)` sink.
+ * `app/tui-keys.js` decides *that* a tab was pressed and which way it walks, but holds no state
+ * and paints nothing — it reports the direction to an `onCycleMode` hook. This module is that
+ * hook's body: it calls `app/session-mode.js#createSessionMode` and, when the `work:on` lock
+ * refuses the move, hands the machine's own `WORK_LOCK_NOTICE` to a `notify(kind, text)` sink.
  *
- * The refusal is **news, not history**: it goes to the transient notice bar in the TUI
- * and to a plain line in the line CLI, exactly like a recovered provider failure
- * (`docs/interface/notice-overlay`). It is never written to the transcript, so a user
- * who presses `Tab` against a locked session does not leave a stale error line in the
- * record of their conversation.
+ * The refusal is **news, not history**: it goes to the transient notice bar and to a plain line
+ * in the line CLI (`docs/interface/notice-overlay`), never to the transcript, so pressing `Tab`
+ * against a locked session leaves no stale error line in the record.
  *
- * Pure and terminal-free: the mode and the sink are injected, so the routing rule is
- * unit tested without a screen, and the same object drives both front ends.
+ * Pure and terminal-free: the mode and the sink are injected, so the routing rule is unit
+ * tested without a screen, and the same object drives both front ends.
  *
  * @see docs/interface/modes
  */

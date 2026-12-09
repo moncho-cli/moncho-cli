@@ -3,20 +3,13 @@ import { SESSION_DIR } from './session-store.js';
 /**
  * Where a **bubble** lives (`docs/protocol/nudelblase-host`).
  *
- * A bubble is a conversation a board raised, and it runs as its own process
- * (`app/bubble-runner.js`). Left alone that child inherits the parent's working directory —
- * the app repository — and **every** state path in the app is cwd-relative (`SESSION_DIR`,
- * `agent/logs`, `agent/thinking.md`, the tracking pair, each resolved through the sandbox
- * against `process.cwd()`). So a bubble's whole world landed in the repository: its session
- * folder in the shared `agent/sessions/`, and whatever it produced — a board note, a chart —
- * wherever the model named it, which is the repository root.
- *
- * That is contamination, and it is what this module ends. A bubble gets a **home of its own**
- * under the untracked `agent/` tree, and that home is the child's working directory. Because
- * the sandbox root *is* the cwd, one change contains everything at once: the storage, the
- * logs, the thinking capture, and every file the agent creates. Nothing else has to be
- * enumerated, and nothing can be forgotten — a path the model invents is inside the bubble's
- * tree by construction.
+ * A bubble is a conversation a board raised, running as its own process
+ * (`app/bubble-runner.js`). Every state path in the app is cwd-relative, so a child left to
+ * inherit the parent's cwd would land its whole world — session folder, logs, work product —
+ * in the repository. This module ends that: a bubble gets a **home of its own** under the
+ * untracked `agent/` tree, and that home is the child's working directory. Because the sandbox
+ * root *is* the cwd, one change contains everything at once — a path the model invents is
+ * inside the bubble's tree by construction.
  *
  *     agent/bubbles/<id>/sessions/<id>/context.json   the conversation
  *     agent/bubbles/<id>/sessions/<id>/nudelblase.json the board
@@ -24,22 +17,14 @@ import { SESSION_DIR } from './session-store.js';
  *     agent/bubbles/<id>/thinking.md                  the thinking capture
  *     agent/bubbles/<id>/<whatever the agent wrote>   its work product
  *
- * ## Both sides must agree, and that is the whole difficulty
+ * Both sides must agree, and that is the whole difficulty: the **parent** writes
+ * `nudelblase.json` and the **child** reads it, each resolving that path against its own cwd.
+ * So the parent resolves a bubble's store through the same helpers below
+ * (`app/nudelblase-host.js`), and the two cannot drift because there is one definition of
+ * where a bubble lives rather than a path spelled out twice.
  *
- * The board travels between two processes: the **parent** writes `nudelblase.json` and the
- * **child** reads it, and each resolves that path against its own cwd. Moving only the child
- * would leave the parent writing to `agent/sessions/<id>/` while the child read
- * `agent/bubbles/<id>/sessions/<id>/` — the board would silently vanish, and the endpoint
- * would report a bubble with no conversation. So the parent resolves a bubble's store through
- * the same helpers below (`app/nudelblase-host.js`), and the two cannot drift because there is
- * one definition of where a bubble lives rather than a path spelled out twice.
- *
- * ## The trade-off, stated plainly
- *
- * A bubble no longer sees the project tree: its cwd is its home, so `read_file` and `grep`
- * reach the bubble's own files and not the repository's. That is deliberate — a bubble serves
- * a **board**, and the board is where its work is handed over — but it is a real change, and a
- * bubble that needs the project's sources is a different feature rather than a bug here.
+ * The trade-off: a bubble no longer sees the project tree, because its cwd is its home. That
+ * is deliberate — a bubble serves a **board**, and the board is where its work is handed over.
  */
 
 /**

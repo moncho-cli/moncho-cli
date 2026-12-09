@@ -1,21 +1,9 @@
 /**
- * The refusal row: one line saying a call was **refused instead of run**, and the
- * marker that lets the conversation palette recognise it.
+ * The refusal row: one line saying a call was **refused instead of run**, and the marker
+ * that lets the conversation palette recognise it.
  *
- * A leaf module on purpose. It imports nothing, because two very different callers
- * need it and only one of them may reach the rest of the app:
- *
- *  - `app/tool-batch.js` builds the row for both refusal sources — the pre-dispatch
- *    gate (`app/tool-guard.js`) and the batch cap — so the two can never drift apart;
- *  - `app/theme.js` classifies and paints the row, and the palette is deliberately
- *    free of everything else: it is the pure, terminal-free half of the transcript
- *    (`docs/interface/conversation-colors`), applied by `formatTranscript()` on the
- *    paths of the TUI *and* of a plain render. Importing a module that reaches
- *    `config/constants.js` would make the palette read the provider environment at
- *    load time, which is exactly what a rendering helper must never do.
- *
- * So the glyph, the verb and the shape of the row live here, and both sides read
- * them from the one place. Pure: string in, string out, no terminal, no policy.
+ * A leaf module on purpose: it imports nothing, so `app/theme.js` can classify the row
+ * without reaching the provider environment at load time. Pure: string in, string out.
  */
 
 /** The glyph that opens a refusal row. Also what `isRefusalLine()` keys on. */

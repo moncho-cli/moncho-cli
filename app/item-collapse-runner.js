@@ -7,38 +7,22 @@ import { maskChunks } from '../utils/secret-mask.js';
  * Run the item collapse and persist what it replaced (`docs/context/item-collapse`,
  * `docs/context/chunkpaction`).
  *
- * This is the wiring half, and it lives apart from the rule for the same reason
- * `app/compaction-runner.js` lives apart from `utils/compaction.js`: the rule is pure
- * and unit tested on arrays, while *this* reaches the live window and the session folder,
- * which is exactly the pair a test does not want to arrange.
+ * The wiring half, kept apart from the rule as `app/compaction-runner.js` is kept apart from
+ * `utils/compaction.js`: the rule is pure and unit tested on arrays, while *this* reaches the
+ * live window and the session folder. Two things have to be true, and this module is where
+ * they meet: the **window** holds the chunks (`app/context-window.js`) and is the only thing
+ * that can rewrite them; the **capture** must be written *before* the rewrite, because the
+ * summary names the capture id — so the writer is handed to the window rather than called
+ * here, and a writer that throws leaves the window untouched. With no window or no session it
+ * is a silent no-op, the shape every other registry-backed step has.
  *
- * Two things have to be true for a collapse to mean anything, and this module is where
- * they meet:
- *
- *  - the **window** holds the chunks and their attributions (`app/context-window.js`),
- *    so it is the only thing that can rewrite them;
- *  - the **capture** has to be written *before* the window is rewritten, because the
- *    summary it produces names the capture id. The writer is handed to the window rather
- *    than called here, so the ordering is the collapse's own and a writer that throws
- *    leaves the window untouched.
- *
- * With no window registered (a bare tool call, the tool-level suites) or no session (no
- * folder to write a capture into) it is a silent no-op, which is the same shape every
- * other registry-backed step has.
- *
- * ## Why the request is deferred to the batch
- *
- * `tools/update_task.js` completes an item from *inside* a tool call, and a tool call is
- * only half of what the batch appends: `app/tool-batch.js` writes the assistant chunk
- * carrying the `tool_calls` **before** the call runs and the `tool` result chunk **after**
- * it. Collapsing at the moment the tool finished would therefore be collapsing against a
- * window that is still missing half of the very section being collapsed — and the run it
- * would see ends on a tool call whose result has not been written yet, which is exactly the
- * shape the rule must refuse (`utils/item-collapse.js#cutsToolBatch`). So `update_task`
- * *asks* (`requestItemCollapse`) and the batch *runs it* once its chunks are all in
- * (`app/tool-batch.js`). One request is one collapse: a run that is never drained — no
- * batch around the call — collapses nothing, which is the honest report for a call made
- * outside a batch.
+ * The request is deferred to the batch: `tools/update_task.js` completes an item from *inside*
+ * a tool call, and a tool call is only half of what the batch appends (`app/tool-batch.js`
+ * writes the assistant chunk before the call and the `tool` result after). Collapsing at the
+ * moment the tool finished would see a run ending on a tool call whose result is not written
+ * yet — the shape the rule must refuse (`utils/item-collapse.js#cutsToolBatch`). So
+ * `update_task` *asks* and the batch *runs it* once its chunks are all in. One request is one
+ * collapse: a run never drained collapses nothing.
  */
 
 /** The item-completion a tool asked for, waiting for the batch to finish appending. */

@@ -1,34 +1,26 @@
 /**
- * The headless one-shot: `--exec <file>`, `--prompt <text>`, `--turns <n>` and
- * `--mode <name>` (docs/runtime/run-flags).
+ * The headless one-shot: `--exec <file>`, `--prompt <text>`, `--turns <n>` and `--mode <name>`
+ * (docs/runtime/run-flags).
  *
- * The agent has always had two ways to run: a pty, which gets the TUI, and no pty, which
- * gets the line CLI. Both end up *asking* for a prompt, and both end when the user types
- * `exit` — so neither can be driven by another program. That is a real gap: anything that
- * wants to give the agent one task, let it work unattended and read what it changed has
- * had to fake a terminal, and faking a terminal is how a harness starts measuring its own
- * plumbing instead of the agent.
+ * The agent has always had two ways to run — a pty (the TUI) and no pty (the line CLI) — and
+ * both *ask* for a prompt and end when the user types `exit`, so neither can be driven by
+ * another program. `--exec <file>` closes that gap: the prompt is the file's whole contents,
+ * verbatim (not split into lines, not trimmed, because a task is prose), and with no question
+ * left to ask the process runs its turn and leaves.
  *
- * `--exec <file>` closes it. The prompt is the file's whole contents, verbatim — not split
- * into lines and not trimmed into a shell argument, because a task is prose and the
- * newlines in it are part of the task. With `--exec` there is no question left to ask, so
- * the process runs its turn and leaves.
- *
- * The prompt has three sources, and they are the same thing arriving three ways:
+ * The prompt has three sources, the same thing arriving three ways:
  *
  *   --exec task.md      a file's bytes
  *   --exec -            whatever was piped to stdin (`moncho-cli run --exec - < task.md`)
  *   --prompt "do it"    one argument, verbatim
  *
- * Stdin is spelled `--exec -` rather than a fourth top-level rule because in the line CLI
- * stdin is also the *keyboard*: a process that reads a prompt from it is a process that
- * cannot also ask a question, and `--exec` already means exactly that. `--prompt` exists
- * for the case a shell makes easy and a file makes awkward — one line of prose — and it is
- * never trimmed, so a multi-line argument survives as it was written.
+ * Stdin is spelled `--exec -` rather than a fourth top-level rule because in the line CLI stdin
+ * is also the *keyboard*: a process that reads a prompt from it cannot also ask a question, and
+ * `--exec` already means exactly that.
  *
- * Pure and terminal-free: the argv array is passed in, nothing is read from disk here, and
- * the answer is a plain object. That is what lets the contract be tested without a pty, a
- * provider or a sandbox.
+ * Pure and terminal-free: the argv array is passed in, nothing is read from disk here, and the
+ * answer is a plain object — which is what lets the contract be tested without a pty, a provider
+ * or a sandbox.
  *
  * @see docs/runtime/run-flags
  */

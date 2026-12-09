@@ -6,6 +6,7 @@
 #
 #   make test          the test suite
 #   make lint          the static gate: no-undef as an error, no-unused-vars a warning
+#   make comments      measure the code realm against the configured COMMENT_RATIO
 #   make check-shell   parse every shipped script and set the executable bits
 #   make probe         the docker-free half of the runner's behaviour
 #   make payload       stage the distribution payload into build/ and prove that
@@ -33,11 +34,12 @@ SHELL := /bin/bash
 VERSION ?= dev
 BUMP ?= patch
 
-.PHONY: help test lint check-shell probe payload install bump release base dev clean
+.PHONY: help test lint comments check-shell probe payload install bump release base dev clean
 
 help:
 	@echo "make test         run the test suite"
 	@echo "make lint         the static gate: no-undef at error strength"
+	@echo "make comments     measure the code realm against COMMENT_RATIO"
 	@echo "make check-shell  bash -n every shipped script, set the exec bits"
 	@echo "make probe        docker-free checks of the runner's logic"
 	@echo "make payload      stage the distribution payload into build/payload"
@@ -54,6 +56,13 @@ test:
 # The one spelling CI and the agent share (docs/maintainer/lint): eslint.config.js.
 lint:
 	npm run lint
+
+# The comment gate (docs/agent/comment-budget): the same pure measurement the agent prompt
+# rule uses, over the code realm. It is a ratchet against scripts/comment-baseline.json, so
+# it exits 1 only on a regression — a file newly over the ratio, or one grown worse — and a
+# creeping file is refused without demanding a cleanup of the debt that is already there.
+comments:
+	node scripts/comment-report.mjs
 
 check-shell:
 	node agent/utils/shell-sanity.mjs

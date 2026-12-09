@@ -1,0 +1,45 @@
+id: agent/comment-budget
+domain: agent
+title: A configurable comment budget, rendered into the prompt the model reads
+status: active
+summary: >
+  A comment says why, never what (CONTRIBUTING.md section Style), and the failure this
+  guards against is drift: a model reads its own long comments and writes longer ones, so
+  the share of comment to code grows turn after turn. The budget makes that growth
+  measurable and it is configurable: the ratio lives in the environment (COMMENT_RATIO,
+  default 1.0) and the code reads it from there. The value is normalised the way every
+  other knob is — a fraction (0.5), a percentage (50) and a percentage with the sign (50%)
+  all mean the same, and anything else falls back to the default, so a broken environment
+  variable can never remove the ceiling. The rule is prose in the agent prompt
+  (config/prompt.md section 3.5), so the configured ratio is rendered into it: the prompt
+  carries the placeholder {{COMMENT_RATIO}}, and api/ollama.js#loadSystemPrompt substitutes
+  it before the prompt reaches the provider, so the model always reads the ratio that is
+  actually in force. A prompt with no placeholder is returned unchanged, every occurrence
+  is replaced, and a placeholder that survived the rendering is reported rather than
+  shipped. The measurement is pure (measureComments over text), so the same function backs
+  the prompt rule and the report: a line is a comment line when it carries only comment
+  text, a line with code is a code line even when it ends in a comment, and blank lines are
+  neither. The budget is instructive, not enforced: a file the model wrote is a file the
+  model wrote.
+code:
+  - path: utils/comment-budget.js
+    symbols: [COMMENT_RATIO_PLACEHOLDER, COMMENT_PLACEHOLDERS, normalizeCommentRatio, measureComments, exceedsCommentRatio, commentRegressions, renderCommentRatio, unresolvedCommentPlaceholders]
+  - path: config/constants.js
+    symbols: [COMMENT_RATIO_DEFAULT, COMMENT_RATIO]
+  - path: api/ollama.js
+    symbols: [callOllama]
+  - path: config/prompt.md
+    symbols: []
+tests:
+  - path: tests/comment-budget.test.js
+    cases:
+      - "the ratio is normalised, and a broken value falls back to the default"
+      - "a measurement counts comment lines and code lines, never a trailing comment as comment"
+      - "a file over the configured ratio is flagged, one under it is not"
+      - "the ratchet fails only on a regression, not on pre-existing debt"
+      - "the prompt carries the configured ratio"
+      - "a prompt with no placeholder is returned unchanged"
+      - "every occurrence of a placeholder is replaced"
+      - "a placeholder that survived the rendering is reported"
+      - "the shipped prompt renders to the configured ratio, and the limit is 100%"
+      - "the provider sends the rendered prompt, not the placeholder"

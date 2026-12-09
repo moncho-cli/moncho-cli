@@ -3,30 +3,20 @@ import { parseCommand } from './commands.js';
 /**
  * A slash command submitted **while a turn is in flight**.
  *
- * The pending-message queue exists for prompts: a turn can take minutes, and a
- * message typed during one has to survive until the next turn
- * (`docs/interface/message-queue`). A **command** is not a message for the model —
- * `/task`, `/help` and `/usage` answer locally and never reach the provider — so
- * putting one in the queue is wrong twice over: the user waits a whole turn for an
- * answer that is already available, and the queue row claims a prompt that will
- * never be sent. The backlog says it plainly:
+ * The pending-message queue exists for prompts (`docs/interface/message-queue`). A **command**
+ * is not a message for the model — `/task`, `/help` and `/usage` answer locally — so queueing
+ * one is wrong twice over: the user waits a whole turn for an answer already available, and the
+ * queue row claims a prompt that will never be sent.
  *
- * > slash commands like /task (there are probably others) should not be queued, as
- * > those are not messages for the model, they need to be able to be ran in
- * > parallel while the model thinks
+ * The verdict is **deterministic**, decided by the command itself rather than a list kept here:
+ * a command that only reads state declares `busy: 'parallel'` on its own object, and everything
+ * else is deferred. The default is the safe half deliberately — a new command that forgets to
+ * declare anything is refused mid-turn instead of quietly mutating the window the running turn
+ * is still writing to (`/new` empties it, `/sessions` replaces it, `/compact` rewrites it, `/ref`
+ * overwrites the tracking pair).
  *
- * The verdict is **deterministic**, and it is decided by the command itself rather
- * than by a list kept here: a command that only reads state declares
- * `busy: 'parallel'` on its own object (`/help`, `/usage`, `/task`), and everything
- * else is deferred. The default is the safe half deliberately — a new command that
- * forgets to declare anything is refused mid-turn instead of quietly mutating the
- * window the running turn is still writing to. Those mutations are real: `/new`
- * empties the context window, `/sessions` replaces it, `/compact` rewrites it and
- * `/ref` overwrites the tracking pair, so running one underneath a live turn would
- * corrupt the very state the turn is appending to.
- *
- * Pure: no widget, no host, no promise — one function that answers what an input
- * means while a turn runs, so every rule below is unit tested without a terminal.
+ * Pure: no widget, no host, no promise — one function that answers what an input means while a
+ * turn runs, so every rule below is unit tested without a terminal.
  */
 
 /** True when this input is a command whose only effect is to read state. */

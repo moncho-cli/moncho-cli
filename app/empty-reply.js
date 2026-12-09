@@ -1,28 +1,17 @@
 /**
- * The empty-reply guard: the rule that an assistant message which says *nothing* does not
- * end a turn.
+ * The empty-reply guard: the rule that an assistant message which says *nothing* does not end
+ * a turn.
  *
- * The failure this closes is a silent one, and it costs the user the whole turn. A provider
- * can answer with a message that carries no `tool_calls` and no text at all — an empty
- * `content`, the shape a model produces when it stops without deciding anything. The turn
- * loop reads that as a *final reply* (`app/turn-runner.js`), stores a blank assistant chunk,
- * and returns to the keyboard. Nothing ran, nothing was said, and the user is left staring
- * at an empty `--- AI Response ---` with the work still pending.
+ * A provider can answer with a message carrying no `tool_calls` and no text — the shape a model
+ * produces when it stops without deciding anything. The turn loop reads that as a *final reply*
+ * (`app/turn-runner.js`), stores a blank assistant chunk, and returns to the keyboard: nothing
+ * ran, nothing was said, the work is still pending. Neither the empty-response retry (which
+ * fires only when the whole answer is missing) nor the approach gate (which reads `content`
+ * only when `tool_calls` are present) catches it, so it is its own rule.
  *
- * Neither existing rule catches it, and the gap is exactly where the two meet:
- *
- *  - the retry for an empty response (`!data || !data.message`) fires only when the whole
- *    answer is **missing**, not when the message arrived and holds nothing;
- *  - the approach gate reads `content` only when `tool_calls` are present, because a bare
- *    tool batch is what asks for tools before saying what they are for. A message with no
- *    calls at all never reaches it.
- *
- * So this is its own rule, and it is deterministic rather than a judgement about prose: a
- * message with no tool call and no text is **not an answer**. The loop re-asks — the model
- * is told, in a `user` chunk it can see, to continue the work or write the reply that closes
- * the turn — and the re-ask is bounded for the same reason `app/approach-gate.js` and
- * `app/loop-guard.js` bound theirs: a model that never answers would otherwise loop at full
- * provider cost with nothing to show for it.
+ * Deterministic rather than a judgement about prose: a message with no tool call and no text is
+ * **not an answer**. The loop re-asks — bounded, like `app/approach-gate.js` and
+ * `app/loop-guard.js`, because a model that never answers would otherwise loop at full cost.
  *
  * Pure: a message and two counters in, values out. No window, no provider, no terminal.
  *

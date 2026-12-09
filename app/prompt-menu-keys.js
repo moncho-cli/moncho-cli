@@ -1,18 +1,16 @@
 /**
- * The keys the slash-command popup owns while it is open, and what each one does
- * there.
+ * The keys the slash-command popup owns while it is open, and what each one does there.
  *
- * It lives on its own because it is a **third owner** of the same physical keys the
- * caret editor and the history already answer: up/down read the history when no menu is
- * up and move the menu's cursor when one is, Enter submits the line or takes the
- * highlighted command, and Tab — which `app/tui-keys.js` claims before blessed dispatches
- * it — completes the name into the box unless the menu wants it first. Keeping that
- * arbitration in `app/prompt-keys.js` mixed two unrelated questions (where does the
- * caret go, whose key is this) in one file and pushed it past the project's line budget.
+ * It lives on its own because it is a **third owner** of the same physical keys the caret editor
+ * and the history already answer: up/down read the history when no menu is up and move the
+ * menu's cursor when one is, Enter submits the line or takes the highlighted command, and Tab —
+ * which `app/tui-keys.js` claims before blessed dispatches it — completes the name unless the
+ * menu wants it first. Keeping that arbitration in `app/prompt-keys.js` mixed two unrelated
+ * questions (where does the caret go, whose key is this) in one file.
  *
- * Pure arbitration: no widget, no editor, no screen. The caller passes the menu and the
- * two things a claim needs to do something — write the box (`complete`) and submit the
- * line (`accept`) — and gets back "was this key mine?".
+ * Pure arbitration: no widget, no editor, no screen. The caller passes the menu and the two
+ * things a claim needs — write the box (`complete`) and submit the line (`accept`) — and gets
+ * back "was this key mine?".
  */
 
 /**

@@ -1,23 +1,22 @@
 /**
  * The **append time of each chunk**, kept *beside* the chunks and never on them.
  *
- * A resumed conversation should say when each block was written, but a chunk is the
- * message the provider is sent verbatim (`app/context-window.js#request`), so no bookkeeping
- * field may ride on it: an unknown key can be rejected by a strict OpenAI-compatible
- * endpoint, and the session file would stop holding the conversation byte-for-byte.
- * The times therefore live in a parallel array, index-aligned with the chunk list,
- * and this module owns the three rules that keep the two aligned:
+ * A resumed conversation should say when each block was written, but a chunk is the message the
+ * provider is sent verbatim (`app/context-window.js#request`), so no bookkeeping field may ride
+ * on it: an unknown key can be rejected by a strict endpoint, and the session file would stop
+ * holding the conversation byte-for-byte. The times therefore live in a parallel array,
+ * index-aligned with the chunk list, and this module owns the three rules that keep them aligned:
  *
- *  - **one entry per chunk**, always: a chunk without a time is `null`, never a
- *    shorter array that would silently shift every later mark onto the wrong row;
- *  - **a compaction rebuilds** the list instead of slicing it, because the summary
- *    chunk is new, the carried user message and the kept tail survive *by reference*
+ *  - **one entry per chunk**, always: a chunk without a time is `null`, never a shorter array
+ *    that would shift every later mark onto the wrong row;
+ *  - **a compaction rebuilds** the list instead of slicing it, because the summary chunk is new
+ *    while the carried user message and the kept tail survive *by reference*
  *    (`utils/compaction.js#lastUserChunk`), and their marks must follow them;
- *  - **junk is no mark**: a record written before the field existed, or one carrying a
- *    non-date, yields `null` for that row rather than a wrong time.
+ *  - **junk is no mark**: a record written before the field existed, or one carrying a non-date,
+ *    yields `null` for that row rather than a wrong time.
  *
- * Pure: no clock of its own (the fallback is handed in), no filesystem, so every rule
- * is provable on arrays.
+ * Pure: no clock of its own (the fallback is handed in), no filesystem, so every rule is
+ * provable on arrays.
  */
 
 /** The stored shape of a mark: a valid ISO 8601 string, or `null` for "no mark". */

@@ -1,26 +1,16 @@
 /**
- * The timestamp a conversation block carries in the TUI (task-backlog: "in the user
- * converstaion view (not sent to the model) show a timestamp on each block so the
- * user knows when that block appeared (the model does not need this timestamp at
- * all)").
+ * The timestamp a conversation block carries in the TUI: one `HH:MM:SS` string, taken when
+ * the entry is *appended*.
  *
- * The transcript is a list of *entries* — a prose line, a tool result block, the
- * user's own echo — and a reader scrolling back cannot tell whether two rows are a
- * second or an hour apart. This module owns the mark that answers that, and nothing
- * else: one `HH:MM:SS` string, taken when the entry is *appended* and attached to
- * the entry it belongs to.
+ * Pure and terminal-free, so the mark is unit tested without a screen. Three rules are
+ * load-bearing:
  *
- * Pure and terminal-free, so the mark is unit tested without a screen. Three rules
- * are load-bearing:
- *
- *  - **presentation only.** The stamp lives on the transcript entry, never on a
- *    context chunk, so it cannot reach the model or a session file;
- *  - **one mark per entry.** A multi-line reply is stamped once, on its first
- *    line, so a long answer does not become a column of identical times;
- *  - **the mark is part of the line.** It is prepended to the display line rather
- *    than painted beside it, so the block-click math (which counts display lines)
- *    is unchanged; the palette tolerates it through `STAMP_RE`
- *    (`app/theme.js#classifyLine`).
+ *  - **presentation only.** The stamp lives on the transcript entry, never on a context
+ *    chunk, so it cannot reach the model or a session file;
+ *  - **one mark per entry.** A multi-line reply is stamped once, on its first line;
+ *  - **the mark is part of the line.** It is prepended rather than painted beside it, so the
+ *    block-click math (which counts display lines) is unchanged; the palette sees through it
+ *    via `STAMP_RE` (`app/theme.js#classifyLine`).
  */
 
 /**

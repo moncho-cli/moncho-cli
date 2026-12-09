@@ -9,32 +9,25 @@ export { BAND_TOKEN_OF } from './band-palette.js';
 export { padVisible };
 
 /**
- * The background band a block of prose is painted in.
- *
- * A screenful of transcript is mostly undifferentiated text, so the two sides of the
- * dialogue are hard to pick out of it (task-backlog: "both user message and model
- * prose chunks in the TUI should have like a nice background (different color for
- * each) with 1 line margin top and bottom, so are easier to read in between all the
- * text"). This module owns that band and nothing else.
+ * The background band a block of prose is painted in: a screenful of transcript is mostly
+ * undifferentiated text, so the two sides of the dialogue are hard to pick out of it. This
+ * module owns that band and nothing else.
  *
  * Three rules make it safe to compose with the palette and the markdown renderer
  * (`docs/interface/conversation-colors`, `docs/interface/tui`):
  *
- *  - **background only.** The band never touches the foreground, so the colours a
- *    row already carries — a cyan `You:`, a green quote, a bold heading — stay
- *    exactly as they were and stay readable over the band.
- *  - **one colour per side, and only two sides.** `user` and `assistant` are the
- *    roles the band knows; every other role (a notice, a tool result, the model's
- *    tracking rows) is returned **untouched**, so a band can never be applied by
- *    accident to a row that is not prose.
- *  - **the band is padded, not filled by the widget.** The line is padded to the
- *    region's inner width *inside* the tag, so the whole row is coloured even where
- *    there is no text — which is what the one-line margin above and below the block
- *    is made of. A line already wider than the region is left for blessed to wrap.
+ *  - **background only.** The band never touches the foreground, so the colours a row already
+ *    carries — a cyan `You:`, a green quote, a bold heading — stay readable over it.
+ *  - **one colour per side, and only two sides.** `user` and `assistant` are the roles the band
+ *    knows; every other role (a notice, a tool result, a tracking row) is returned
+ *    **untouched**, so a band can never be applied by accident to a row that is not prose.
+ *  - **the band is padded, not filled by the widget.** The line is padded to the region's inner
+ *    width *inside* the tag, so the whole row is coloured even where there is no text — that is
+ *    what the one-line margin above and below the block is made of.
  *
- * Pure and terminal-free: the caller passes the width, so both rules are unit tested
- * without a screen. The band is presentation only — it lives on a display line, never
- * on a context chunk or a session file, and the line CLI never renders one.
+ * Pure and terminal-free: the caller passes the width, so both rules are unit tested without a
+ * screen. Presentation only: the band lives on a display line, never on a context chunk or a
+ * session file, and the line CLI never renders one.
  */
 
 /** The two sides of the dialogue, and the only roles a band knows. */

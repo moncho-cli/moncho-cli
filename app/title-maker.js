@@ -3,21 +3,16 @@ import { buildTitleMessages, parseTitleAnswer } from '../utils/session-title.js'
 /**
  * The one-off provider call that names a conversation (`docs/interface/session-title`).
  *
- * The title is derived from the **first user message** of a session, and it is asked of
- * the model because a good title is a reading of intent that no rule can compute. It is a
- * call like any other in one respect and unlike them in another:
+ * The title is derived from the **first user message**, and it is asked of the model because a
+ * good title is a reading of intent no rule can compute. It goes through the injected
+ * `callModel` seam, so it is metered and a stub drives the whole path in tests, in the same
+ * shape `app/compaction-runner.js#createSummaryCallModel` uses. Unlike those calls it opts out
+ * of the agent system prompt (`systemPrompt: false`): the title call is not the agent answering,
+ * and handing it the agent's prompt would invite it to answer *as* the agent.
  *
- *  - **like any other**, it goes through the injected `callModel` seam, so it is metered
- *    and billed against the answering model and a stub drives the whole path in tests. It
- *    is the same shape `app/compaction-runner.js#createSummaryCallModel` and
- *    `app/skin-prompt.js#createSkinProposer` already use.
- *  - **unlike them**, it opts out of the agent system prompt (`systemPrompt: false`): the
- *    title call is not the agent answering, and handing it the agent's prompt would invite
- *    it to answer *as* the agent. Its own instruction is the whole of what it is told.
- *
- * It **never throws**. A title is a convenience, and a session must not fail to start
- * because a provider was slow, refused or answered with junk — a failed call answers
- * `null`, and the caller leaves the record and the window title exactly as they were.
+ * It **never throws**. A title is a convenience, and a session must not fail to start because a
+ * provider was slow, refused or answered with junk — a failed call answers `null`, and the
+ * caller leaves the record and the window title exactly as they were.
  *
  * @param {object} options
  * @param {Function} options.callModel `(messages, options) => Promise<response>` — the

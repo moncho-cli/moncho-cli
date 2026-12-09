@@ -1,27 +1,21 @@
 /**
  * What the terminal in front of the user will actually show (`docs/interface/skins`).
  *
- * A skin may name any colour blessed paints, and blessed paints them all — but the
- * **terminal** decides how much of it reaches the screen. Two reductions happen, and both
- * are quiet, so both are reported here rather than left to be guessed at:
+ * A skin may name any colour blessed paints, but the **terminal** decides how much of it
+ * reaches the screen. Two reductions happen, and both are quiet, so both are reported here:
  *
- *  - **a bright background on a terminal with fewer than sixteen colours** is reduced to
- *    its base colour (blessed's own reduction, `lib/widgets/screen.js#_reduceColor`).
- *    `bright-blue` paints as `blue`: the colour is honoured, and the screen shows the
- *    quieter form of it.
- *  - **the grey family** is reduced to the terminal's *default* background at every
- *    capability: blessed spells `grey bg` as `\x1b[100m`, and its own render path reads
- *    that escape as "default foreground and background" (`screen.js#attrCode`, `case 100`),
- *    so the band is not painted at all. `light-grey` is different — blessed spells it
- *    `\x1b[47m`, which is the white background.
+ *  - **a bright background on a terminal with fewer than sixteen colours** is reduced to its
+ *    base colour (blessed's own reduction, `lib/widgets/screen.js#_reduceColor`): `bright-blue`
+ *    paints as `blue`.
+ *  - **the grey family** is reduced to the terminal's *default* background at every capability:
+ *    blessed spells `grey bg` as `\x1b[100m`, and its render path reads that escape as "default
+ *    foreground and background" (`screen.js#attrCode`, `case 100`), so the band is not painted
+ *    at all. `light-grey` is different — blessed spells it `\x1b[47m`, the white background.
  *
- * Both facts are read off the library rather than assumed: the escapes come from
- * `program.js#_attr` and the reductions from `colors.reduce`, and `tests/skins-colors.test.js`
- * proves them against the real blessed.
- *
- * A leaf module on purpose: the count is set once from the real screen
- * (`app/tui-screen.js`) and read by the skins command, which must not drag the terminal
- * wiring into the theme layer.
+ * Both facts are read off the library rather than assumed, and `tests/skins-colors.test.js`
+ * proves them against the real blessed. A leaf module on purpose: the count is set once from
+ * the real screen (`app/tui-screen.js`) and read by the skins command, which must not drag the
+ * terminal wiring into the theme layer.
  */
 
 /** The colour count of a terminal that was never asked. */

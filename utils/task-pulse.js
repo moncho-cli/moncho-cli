@@ -166,9 +166,9 @@ export function formatPulseWrapUpMessage({ count = 0, limit = PULSE_LIMIT } = {}
  * gate has already decided (app/drift-gate.js), so this only explains what the host did — the
  * item in flight is abandoned, a post-mortem is written and the checklist moves on.
  */
-export function formatPulseFailNotice({ count = 0, limit = PULSE_FAIL_LIMIT } = {}) {
+export function formatPulseFailNotice({ count = 0, limit = PULSE_FAIL_LIMIT, wrapLimit = PULSE_LIMIT } = {}) {
   const used = Math.max(0, Math.trunc(Number(count) || 0));
-  const cap = normalizePulseFailLimit(limit, PULSE_FAIL_LIMIT_DEFAULT, PULSE_LIMIT);
+  const cap = normalizePulseFailLimit(limit, PULSE_FAIL_LIMIT_DEFAULT, wrapLimit);
   return `Model-call pulse passed its failure limit: call ${used} of ${cap}.`
     + ' The item in flight is being abandoned: a post-mortem is recorded and the loop moves on to the next item.';
 }

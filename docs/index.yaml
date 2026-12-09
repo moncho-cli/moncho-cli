@@ -36,6 +36,7 @@ specs:
   - agent/project-discovery
   - agent/file-hint
   - agent/file-size-budget
+  - agent/comment-budget
   - agent/line-paging
   - agent/loop-guard
   - agent/empty-reply

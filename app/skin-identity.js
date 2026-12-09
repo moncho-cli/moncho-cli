@@ -1,13 +1,12 @@
 /**
- * The **identity of the look in force** (`docs/interface/skins`): which skin is on, and
- * whether the project's startup skin has been applied yet.
+ * The **identity of the look in force** (`docs/interface/skins`): which skin is on, and whether
+ * the project's startup skin has been applied yet.
  *
  * Split out of `app/theme-palette.js`, which owns the *colours*, because neither fact is a
- * colour: two different skins can share every value, so "which skin is on" has to be
- * remembered rather than inferred, and the bootstrap flag is about *startup order* rather
- * than about what anything looks like. Both are read on a session save
- * (`docs/runtime/session-store`) and on a resume, and a leaf module (no imports) keeps that
- * read away from the render path.
+ * colour: two skins can share every value, so "which skin is on" must be remembered rather than
+ * inferred, and the bootstrap flag is about *startup order*. Both are read on a session save
+ * (`docs/runtime/session-store`) and on a resume, and a leaf module keeps that read away from
+ * the render path.
  */
 
 /**

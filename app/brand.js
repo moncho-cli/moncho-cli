@@ -4,42 +4,17 @@ import pkg from '../package.json' with { type: 'json' };
  * The brand line (`docs/interface/brand-line`): the one row of text that names the
  * program, right-aligned on the **very first row of the screen**.
  *
- * This **supersedes** the original backlog item, which asked for `moncho.png` to be
- * shown as a fixed-position image, colours inverted, capped at 200x200 px. That is
- * not achievable in this front end, and the reason is a property of the toolkit
- * rather than of the code:
+ * A line of text, not the image the original backlog item asked for: neo-blessed
+ * addresses a **character cell**, with no per-pixel colour and no alpha, so a raster
+ * image would need a protocol it does not speak. The line is `MONCHO (v <version>)`,
+ * the version being the one `package.json` declares, with a live reading optionally
+ * prefixed: `RAM 52M - MONCHO (v 0.45.0)`.
  *
- *  - neo-blessed addresses a **character cell**, and `lib/colors.js#hexToRGB` maps
- *    every colour onto the nearest xterm-256 index, so there is no per-pixel colour
- *    and no alpha to composite with. A real raster image needs an out-of-band
- *    protocol (kitty graphics, sixel, iTerm2 inline) that blessed does not speak;
- *  - a half-block rendering of the artwork is what the code did instead, and at the
- *    size the region allows it degenerates into a ~24x24 stencil — a glyph mosaic,
- *    not the drawing.
- *
- * So: **no image** (the author's decision: show the real thing or show nothing), and
- * a line of text instead, which is what a character-cell front end renders
- * *faithfully*.
- *
- * ## One line, and the stat is part of it
- *
- * The line is `MONCHO (v <version>)` — the version being the one `package.json`
- * declares, so there is a single source of truth. A live reading may be prefixed to it:
- *
- *     RAM 52M - MONCHO (v 0.45.0)
- *
- * The reading and the mark are **one string in one widget**, deliberately. An earlier
- * revision painted the stat in a second box in the row's left slot, and it did not
- * survive a real terminal: two boxes on one row are two positioned updates, and the
- * right-anchored mark's repaint took the left slot's cells with it. Composing the text
- * first makes that impossible — there is nothing to collide with, because there is only
- * one thing on the row.
- *
- * A consequence worth stating: with one box there is **one colour**, so the stat is
- * painted in the brand's own. Giving it a dimmer token would mean an inline
- * `{colour-fg}` tag, and blessed counts a tag's own bytes towards the cell width — the
- * quirk documented on `BRAND_COLOR` below — which would clip the version off the end.
- * A single colour is the price of the line being whole.
+ * The reading and the mark are **one string in one widget**, deliberately: two boxes on
+ * one row are two positioned updates, and the right-anchored mark's repaint took the left
+ * slot's cells with it. Composing the text first makes that impossible. One box also means
+ * one colour, because an inline `{colour-fg}` tag would count its own bytes towards the
+ * cell width (the quirk on `BRAND_COLOR` below).
  *
  * Pure and terminal-free: no `fs`, no screen, so the formatting and the fit rule are
  * unit tested without a pty.

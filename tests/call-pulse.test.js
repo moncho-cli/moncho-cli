@@ -113,7 +113,7 @@ test('normalizePulseFailLimit keeps the failure limit strictly above the wrap-up
     'the failure limit a pulse is built with is above the wrap-up limit'
   );
 
-  assert.equal(normalizePulseFailLimit(60), 60, 'a usable value is kept');
+  assert.equal(normalizePulseFailLimit(60, PULSE_FAIL_LIMIT_DEFAULT, 30), 60, 'a usable value is kept');
   assert.equal(normalizePulseFailLimit('abc'), 256, 'an unusable value falls back to the default');
   assert.equal(normalizePulseFailLimit('0'), 256, '0 cannot disable the failure limit');
   assert.equal(normalizePulseFailLimit('-5'), 256);
@@ -165,7 +165,7 @@ test('a configuration cannot put the failure limit at or below the wrap-up limit
 });
 
 test('formatPulseFailNotice says the item is being abandoned', () => {
-  const notice = formatPulseFailNotice({ count: 46, limit: 45 });
+  const notice = formatPulseFailNotice({ count: 46, limit: 45, wrapLimit: 30 });
   assert.match(notice, /passed its failure limit: call 46 of 45/);
   assert.match(notice, /abandoned/);
   assert.match(notice, /post-mortem/);

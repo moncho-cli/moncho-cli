@@ -3,25 +3,19 @@ import { displayWidth, truncateToWidth as truncateCells } from './cell-width.js'
 /**
  * How a queued message is **drawn**: the display-ready rows of the queue bar.
  *
- * Kept apart from the queue model (`app/message-queue.js`), which owns the order and
- * the bytes, because a row is the one part of the queue that has to know about the
- * screen — through a single number, the interior width of the bar, in cells.
+ * Kept apart from the queue model (`app/message-queue.js`), which owns the order and the bytes,
+ * because a row is the one part of the queue that has to know about the screen — through a
+ * single number, the interior width of the bar in cells. A row fitted to the width it really has
+ * is always **one display line**, so nothing is clipped and the reader can see what is about to
+ * be sent; a fixed cap threw away most of a wide terminal, and a wider row wrapped onto a second
+ * line the region's height then clipped.
  *
- * That number is what the backlog item is about: a preview capped at a fixed 48
- * characters threw away most of a wide terminal ("too soon"), and a row wider than the
- * box wrapped onto a second display line that the region's height then clipped, so the
- * end of the message vanished with no `…` at all ("strangely truncated"). A row fitted
- * to the width it really has is always **one display line**, so nothing is ever clipped
- * and the reader can see what is about to be sent.
+ * The counting lives in `app/cell-width.js`, shared with the prompt caret. There the unit is the
+ * grapheme cluster, so a `👍🏽` is one glyph of two cells and not three characters — which keeps
+ * a row holding an emoji inside the box.
  *
- * The counting itself lives in `app/cell-width.js`, shared with the prompt caret: both
- * need "how wide is this text really", and a queue row and a caret have nothing else in
- * common. There the unit is the grapheme cluster, so a `👍🏽` is one glyph of two cells
- * and not three characters — which is what keeps a row holding an emoji inside the box
- * instead of pushing its tail out of sight.
- *
- * Pure: string in, string out, no neo-blessed and no screen, so every rule here is
- * unit tested without a pty.
+ * Pure: string in, string out, no neo-blessed and no screen, so every rule is unit tested
+ * without a pty.
  */
 
 export { displayWidth };

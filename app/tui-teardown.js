@@ -1,16 +1,13 @@
 /**
- * The TUI's lifecycle: what happens when the terminal is resized and when the
- * screen is torn down.
+ * The TUI's lifecycle: what happens when the terminal is resized and when the screen is torn
+ * down.
  *
- * Both are one-way edges of the widget graph — a resize has to re-fit every row
- * that was measured at the old width, and a close has to release every region the
- * layout built, in the reverse order it built them. Keeping them here leaves
- * `app/tui.js` the *wiring* of the screen (which regions exist and how they are
- * connected) instead of the place where the teardown order is remembered.
- *
- * The callbacks are the small surface `createTui()` already holds, so this module
- * never imports blessed: it is a pure sequence of calls, and every step is a no-op
- * when the region it names was never built.
+ * Both are one-way edges of the widget graph — a resize re-fits every row measured at the old
+ * width, and a close releases every region the layout built, in the reverse order. Keeping them
+ * here leaves `app/tui.js` the *wiring* of the screen instead of the place where the teardown
+ * order is remembered. The callbacks are the small surface `createTui()` already holds, so this
+ * module never imports blessed: a pure sequence of calls, every step a no-op when the region it
+ * names was never built.
  */
 
 /**

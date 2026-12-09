@@ -1,30 +1,21 @@
 /**
  * The before/after pair of a file write, held for the screen and never for the model.
  *
- * A diff has to be computed from bytes that exist *inside* the writer — the old text
- * a `write_file` overwrote, the `original` an `edit_file` applied against — and there
- * is exactly one place those bytes must not go: the value the tool returns.
- * `utils/tool-loader.js` hands that value to the model and it is re-sent on every
- * following call of the session, so a diff riding on it would be billed for the rest
- * of the conversation to draw one block on the screen (backlog item 53).
+ * A diff is computed from bytes that exist *inside* the writer — the old text a `write_file`
+ * overwrote, the `original` an `edit_file` applied against — and there is exactly one place
+ * those bytes must not go: the value the tool returns. `utils/tool-loader.js` hands that value
+ * to the model and it is re-sent on every following call, so a diff riding on it would be
+ * billed for the rest of the conversation to draw one block on the screen.
  *
  * So this is a **host registry**, the same shape as `utils/host.js` and
- * `utils/read-tracker.js`: a write records its pair, the echo
- * (`app/tool-echo.js`) takes it and builds the block, and nothing is persisted. A
- * resumed session therefore shows no diffs for writes made before it, which is the
- * safe direction — a diff is a view, and the view of a past write is in
- * `agent/logs` and the tool result, not here.
+ * `utils/read-tracker.js`: a write records its pair, the echo (`app/tool-echo.js`) takes it and
+ * builds the block, and nothing is persisted. A resumed session therefore shows no diffs for
+ * writes made before it — the safe direction, since a diff is a view.
  *
- * Three rules keep the registry from becoming a memory leak or a lie:
- *
- *  - **one entry per path.** A file written twice in a turn shows the second diff, not
- *    a queue of stale ones; the entry is keyed by the resolved path so a write through
- *    a different spelling of the same file does not shadow it.
- *  - **the pair is dropped once taken** (`take`), because the block is built once and a
- *    second draw of the same edit would be a diff the reader has already seen.
- *  - **a huge file is not held.** Above `DIFF_CAPTURE_MAX_CHARS` the pair is recorded
- *    as a count instead of the bytes, because a 10 MB file would otherwise sit in
- *    memory twice over to draw a block nobody scrolls through.
+ * Three rules keep the registry from becoming a memory leak or a lie: **one entry per path**
+ * (a file written twice shows the second diff, keyed by the resolved path); **the pair is
+ * dropped once taken**, because the block is built once; and **a huge file is not held** —
+ * above `DIFF_CAPTURE_MAX_CHARS` the pair is recorded as a count instead of the bytes.
  */
 
 /** The largest pair, in characters, that is held for a diff. */

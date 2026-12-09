@@ -13,9 +13,8 @@ import { TOOL_GUARD_REFUSAL } from './tool-guard.js';
  *    call, so a call named from an older prompt is refused structurally instead of
  *    touching anything.
  *
- * Neither half is "Chat cannot write" on its own — the list is an invitation and only
- * the gate is a guarantee — which is why both live here, next to each other, off one
- * table:
+ * Neither half is "Chat cannot write" on its own — the list is an invitation and only the gate
+ * is a guarantee — which is why both live here, off one table:
  *
  * | mode | may read | may write |
  * | ---- | -------- | --------- |
@@ -23,28 +22,21 @@ import { TOOL_GUARD_REFUSAL } from './tool-guard.js';
  * | `design` | the read-only set, plus `update_task` | its own `task.md` / `implementation_plan.md`, through `write_plan_md` / `edit_plan_md` — and never `update_task`'s `complete`, which crosses an item out |
  * | `work` | everything | everything |
  *
- * **A `design` session writes through tools that take no path.** That is the load-bearing
- * decision here. It used to be offered the generic `write_file` / `edit_file` and this
- * module policed their `path` argument against the session folder — a rule the model was
- * asked to respect and the gate had to enforce. `write_plan_md` / `edit_plan_md`
- * (`utils/tracking-draft.js`) name only *which* of the two documents they mean, and the
- * location comes from the store that owns it, so the scope is a property of the tool
- * rather than a check it performs. A tool that cannot name a file cannot name the wrong
- * one, which is why there is no path rule left to state: the two families below are
- * simply **not advertised** in `design`, and the gate refuses them if one is still named.
+ * **A `design` session writes through tools that take no path.** It used to be offered the
+ * generic `write_file` / `edit_file` and this module policed their `path` against the session
+ * folder. `write_plan_md` / `edit_plan_md` (`utils/tracking-draft.js`) name only *which* of the
+ * two documents they mean, and the location comes from the store that owns it, so the scope is
+ * a property of the tool rather than a check it performs — a tool that cannot name a file
+ * cannot name the wrong one. The generic pair is simply **not advertised** in `design`, and the
+ * gate refuses it if one is still named.
  *
- * A **shell is not a scoped writer**: `run_bash` / `run_npm` can write a file, rewrite
- * one or install a package, so they can never be restricted to two paths and are
- * therefore refused in both `chat` and `design`. Treating them as read-only would make
- * every other rule here decorative.
+ * A **shell is not a scoped writer**: `run_bash` / `run_npm` can write a file or install a
+ * package, so they can never be restricted to two paths and are refused in `chat` and `design`
+ * alike. A **delete is not a scoped write either**: nothing a `design` session may write is
+ * anything it may destroy, so `delete_file` is its own family (`DESTRUCTIVE_TOOLS`).
  *
- * A **delete is not a scoped write either**: a `design` session may author its own
- * checklist, but nothing it may write is anything it may destroy, so `delete_file` is its
- * own family (`DESTRUCTIVE_TOOLS`) and is refused in `chat` and `design` without a path
- * check.
- *
- * Pure and terminal-free: the tool list is passed in and the answer is a value, so the
- * whole policy is unit tested without a provider or a screen.
+ * Pure and terminal-free: the tool list is passed in and the answer is a value, so the whole
+ * policy is unit tested without a provider or a screen.
  *
  * @see docs/interface/modes
  */

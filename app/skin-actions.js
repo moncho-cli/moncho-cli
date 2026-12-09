@@ -2,16 +2,15 @@
  * The actions of the `/skins prompt` modal, and the key that decides each one
  * (`docs/interface/skins`).
  *
- * The rule this module exists to enforce: **an apply action cannot be chosen until the
- * skin is ready.** Not by refusing the keypress — by the action not being on the list at
- * all. While the model is still thinking there is nothing to apply, so the only action
- * offered is Cancel; `availableActions()` returns exactly that. A refusal that is
- * structural cannot be bypassed by a keystroke the modal did not anticipate, and it cannot
- * be reached by a stale paint.
+ * The rule this module enforces: **an apply action cannot be chosen until the skin is ready** —
+ * not by refusing the keypress, but by the action not being on the list at all. While the model
+ * is still thinking there is nothing to apply, so the only action offered is Cancel. A refusal
+ * that is structural cannot be bypassed by an unanticipated keystroke, nor reached by a stale
+ * paint.
  *
  * Pure and terminal-free: the list, the gating and the key decision are all values, so the
- * keyboard is unit tested without a screen. The modal owns the widget and the field; this
- * module owns *what a key means*.
+ * keyboard is unit tested without a screen. The modal owns the widget and the field; this module
+ * owns *what a key means*.
  */
 
 /** The actions the modal offers, in cursor order. `needs` is the gate. */
