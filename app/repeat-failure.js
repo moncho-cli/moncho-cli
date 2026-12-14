@@ -52,8 +52,9 @@ export function formatRepeatFailureWarning({ name = 'this call', count = 0 } = {
     'DO NOT SEND THIS CALL AGAIN UNCHANGED — IT WILL FAIL THE SAME WAY.',
     "READ THE FILE'S OWN LINES FIRST (read_file), THEN BUILD THE NEXT CALL FROM THE BYTES",
     'THAT ARE REALLY ON DISK — NEVER FROM MEMORY, AND NEVER FROM AN EARLIER PARAPHRASE.',
-    'A SEARCH THAT DOES NOT MATCH THE FILE IS NOT A SEARCH THE FILE CAN HEAL.',
-  ].join(' ');
+      'A SEARCH THAT DOES NOT MATCH THE FILE IS NOT A SEARCH THE FILE CAN HEAL.',
+      "RE-INDENTING OR RE-SPACING THE SEARCH IS NOT A NEW ATTEMPT — COPY THE FILE'S BYTES.",
+    ].join(' ');
 }
 
 /** The arguments of a call with the model's own `intent` commentary removed. */
@@ -64,6 +65,32 @@ export function argsWithoutIntent(args) {
   const rest = { ...args };
   delete rest.intent;
   return rest;
+}
+
+/**
+ * Whitespace inside a `search` collapsed away, for `edit_file` identity only.
+ *
+ * The measured retry loop is a model nudging the search's whitespace between attempts —
+ * re-indenting, trimming a trailing space — while the text it means stays the same. Each
+ * nudge is a byte change, so the strict key counts it as a new call and the warning never
+ * fires. Collapsing whitespace runs in every `search` member (top-level or inside an
+ * `edits` array) makes those nudges one identity; any other byte difference still makes a
+ * new one. Applied to `search` only: `replace` is the *intent* of the call, and two calls
+ * that would write different text are different calls whatever their searches look like.
+ */
+function collapseSearches(value, depth = 0) {
+  if (depth > 6) return value;
+  if (Array.isArray(value)) return value.map((entry) => collapseSearches(entry, depth + 1));
+  if (value !== null && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value)) {
+      out[key] = key === 'search' && typeof value[key] === 'string'
+        ? value[key].replace(/\s+/g, ' ').trim()
+        : collapseSearches(value[key], depth + 1);
+    }
+    return out;
+  }
+  return value;
 }
 
 /**
@@ -92,7 +119,11 @@ function stableValue(value, depth = 0) {
 export function callKey({ name = '', args = null } = {}) {
   const tool = String(name ?? '').trim();
   if (tool === '') return null;
-  return `${tool}(${stableValue(argsWithoutIntent(args))})`;
+  const withoutIntent = argsWithoutIntent(args);
+  // The edit tool's searches are whitespace-collapsed: a retry that only re-indents is the
+  // same attempt again, and it is the loop this guard exists to interrupt.
+  const identity = tool === 'edit_file' ? collapseSearches(withoutIntent) : withoutIntent;
+  return `${tool}(${stableValue(identity)})`;
 }
 
 /**

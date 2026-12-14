@@ -14,10 +14,19 @@ canonicalised so two objects with the same members in a different key order are 
 (`argsWithoutIntent`), because it is the model's own commentary and is reworded between two
 attempts at the same call — counting it would mean a genuine repeat never matched.
 
+For `edit_file` the identity is one step looser, and deliberately so: every `search` member
+(top-level or inside an `edits` array) has its whitespace runs collapsed before the key is
+built. The measured retry loop is a model nudging the search's indentation or spacing
+between attempts while the text it means stays the same — each nudge is a byte change, so
+the strict key counted it as a new call and the warning never fired. The nudge is now the
+same identity, and the second failure carries the warning. `replace` is **not** collapsed:
+it is the intent of the call, and two calls that would write different text are different
+calls whatever their searches look like.
+
 The consequence is deliberate and worth stating: **a single changed byte makes it a different
-call**. A second `edit_file` whose `search` differs from the first by one character is not the
-same call, so it does not earn the warning — which is right, because a changed search is a
-genuine second attempt, not a verbatim retry.
+call** — outside the search's whitespace. A second `edit_file` whose `search` differs from
+the first by one character is not the same call, so it does not earn the warning — which is
+right, because a changed search is a genuine second attempt, not a verbatim retry.
 
 ## A failure is a streak, and a success breaks it
 
@@ -32,7 +41,8 @@ genuine second attempt, not a verbatim retry.
 ## The warning is all caps, and it is injected into the failed call's own result
 
 `formatRepeatFailureWarning()` is the wording: the tool name, the count, and the fix, in mixed
-case only for the tool name and the number. All caps for the rest is not decoration — the
+case only for the tool name and the number. It also names the nudge loop directly:
+re-indenting or re-spacing the search is not a new attempt. All caps for the rest is not decoration — the
 message it competes with is a structured refusal the model already ignored once, and the point
 of this one is that it is not skimmed past.
 

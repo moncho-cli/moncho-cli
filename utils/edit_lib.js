@@ -102,13 +102,24 @@ export function applyOne(content, edit = {}) {
   if (typeof replace !== 'string') {
     throw new EditError('INVALID_ARGUMENTS', 'Every edit needs a "replace" string (use "" to delete the text).');
   }
-  if (search === replace) {
-    throw new EditError(
-      'NO_CHANGES',
-      'The "search" and "replace" strings are identical, so this edit would change nothing.',
-      { guidance: 'Change "replace" to the text you want there, or drop this edit.' },
-    );
-  }
+    if (search === replace) {
+      // The identical pair is almost never a mistake about the edit: it is the model
+      // asserting text it believes is already there (or re-asserting a change it made).
+      // Saying which is the difference between one call and a guessing loop.
+      const already = occurrences(source, search);
+      throw new EditError(
+        'NO_CHANGES',
+        already.length > 0
+          ? `The "search" and "replace" strings are identical, and the text already appears in the file at line ${already[0].line}${already.length > 1 ? ` (${already.length} places)` : ''}: the change is already applied.`
+          : 'The "search" and "replace" strings are identical, and the text is not in the file at all: the change was never applied.',
+        {
+          guidance: already.length > 0
+            ? 'Nothing to change: the text is already there. Move on, or edit a different part of the text if this was meant to alter it.'
+            : 'If the text should be added, make "search" the text that precedes or follows it and "replace" the two together; do not resend this pair.',
+          ...(already.length > 0 ? { occurrences: already.map((entry) => ({ line: entry.line })) } : {}),
+        },
+      );
+    }
 
   let found = occurrences(source, search);
   // A search that missed *only on formatting* is repaired once, deterministically, before

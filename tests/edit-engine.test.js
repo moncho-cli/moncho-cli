@@ -53,6 +53,21 @@ test('a miss caused by indentation is diagnosed', () => {
   assert.equal(candidate.text, '    return 1;');
 });
 
+test('a miss caused by whitespace inside the line is named exactly', () => {
+  // Same trimmed text, same indentation, same tail: the only difference is interior
+  // whitespace, which the repair will never rewrite — so the hint must say to copy the
+  // line's bytes rather than imply a re-indent would fix it.
+  const content = 'function f() {\n  const  a = 1;\n}\n';
+  const reason = diagnoseMiss(content, '  const a = 1;');
+  assert.match(reason, /line 2 holds the same text but the whitespace inside the line differs/);
+  assert.match(reason, /copy line 2's bytes/);
+
+  // A zero-width space is not whitespace at all, so the generic invisible-character
+  // answer is still the right one there.
+  const invisible = diagnoseMiss('x\u200b= 1;\n', 'x = 1;');
+  assert.doesNotMatch(String(invisible), /whitespace inside the line/);
+});
+
 test('an unrelated search still reports the strongest candidate lines', () => {
   // Nothing resembles `zzz`, so the floor is not cleared anywhere: the report must still
   // answer with evidence rather than an empty array, or the caller learns nothing.
@@ -94,10 +109,19 @@ test('an empty search is refused', () => {
   assert.throws(() => applyOne('text\n', { search: 'x' }), EditError);
 });
 
-test('a search equal to its replacement is refused', () => {
+test('a search equal to its replacement is refused, and diagnosed', () => {
+  // The text is already in the file: the refusal names the change as applied, so the
+  // caller stops retrying and moves on.
   assert.throws(
     () => applyOne('keep\n', { search: 'keep', replace: 'keep' }),
-    /would change nothing/,
+    (error) => error.code === 'NO_CHANGES'
+      && /already appears in the file at line 1/.test(error.message)
+      && error.details.guidance.includes('Nothing to change'),
+  );
+  // The text is not in the file at all: the refusal says the change never landed.
+  assert.throws(
+    () => applyOne('other\n', { search: 'keep', replace: 'keep' }),
+    (error) => error.code === 'NO_CHANGES' && /not in the file at all/.test(error.message),
   );
 });
 

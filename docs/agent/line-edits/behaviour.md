@@ -21,7 +21,10 @@ input. Never reach for it to express your own change.
   `a.b` matches `a.b` and not `aXb`. A model-supplied search is source code, and source
   code is full of `*`, `(`, `[` and `$`.
 - An empty `search` is `EMPTY_SEARCH`; a `search` equal to its `replace` is `NO_CHANGES`
-  (the edit would do nothing); a missing file is `FILE_NOT_FOUND`.
+  **and diagnosed**: the refusal says whether the text is already in the file (the change
+  is already applied, with the line numbers) or absent from it entirely (the change never
+  landed, and the way to add text is to search the text beside it). A blind "make them
+  differ" answer is what a retry loop is made of.
 - At most 50 edits per call (`TOO_MANY_EDITS`), because a larger batch is a rewrite and
   `write_file` says so in one place. The model-facing parameter descriptions state the
   non-empty, different-replacement and changed-final-result criteria before a call.
@@ -50,7 +53,7 @@ input. Never reach for it to express your own change.
 | `SEARCH_NOT_FOUND` | The search text is not in the file. Carries `candidates`, `source` (the file's own numbered bytes around the region) and, when it can tell, a `hint`. |
 | `SEARCH_NOT_UNIQUE` | The search matched more than once and `all` was not set. Carries every `occurrences[].line`. |
 | `EMPTY_SEARCH` | `search` is missing or empty. |
-| `NO_CHANGES` | `search` equals `replace`, or the edits produced identical bytes. |
+| `NO_CHANGES` | `search` equals `replace`, or the edits produced identical bytes. Diagnosed: the refusal says whether the text is already in the file (already applied, with lines) or absent (never applied). |
 | `INVALID_ARGUMENTS` | Neither shape supplied, both supplied, or a missing `path`. |
 | `TOO_MANY_EDITS` | More than 50 edits in one call. |
 | `FILE_NOT_FOUND` | There is no file at `path`. |
@@ -75,8 +78,10 @@ A refusal that only says "not found" costs a re-read and another model call. So
   the caller nothing.
 - `hint` — *why* the text did not match, when the best candidate is the same text with
   different bytes: indentation (`line N holds the same text but with 4 leading space(s),
-  not 2`), trailing whitespace, or a line-ending difference. This is the diagnosis
-  `HUNK_MISMATCH` never gave.
+  not 2`), trailing whitespace, whitespace **inside** the line (named exactly, with the
+  instruction to copy that line's bytes, because the repair never rewrites interior
+  whitespace), or a line-ending difference. This is the diagnosis `HUNK_MISMATCH` never
+  gave.
 - **`source`** — the file's own numbered lines around the region
   (`utils/edit-miss.js#sourceExcerpt`), bounded to `SOURCE_WINDOW` lines and anchored on the
   best candidate (or the head of the file when nothing resembles the search). Candidates say

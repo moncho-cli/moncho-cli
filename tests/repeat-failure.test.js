@@ -68,6 +68,32 @@ test('a single changed byte makes it a different call, so it does not count', ()
   assert.equal(guard.countOf(first), 1, 'the changed call started a streak of its own');
 });
 
+test('a retry whose search differs only in whitespace is the same identity for edit_file', () => {
+  const guard = createRepeatFailureGuard();
+  const first = { name: 'edit_file', args: { path: 'a.txt', search: 'const a = 1;', replace: 'const a = 2;' } };
+  const nudged = { name: 'edit_file', args: { path: 'a.txt', search: '  const a = 1;  ', replace: 'const a = 2;' } };
+
+  assert.equal(callKey(first), callKey(nudged), 're-indenting the search is not a new attempt');
+  assert.equal(guard.observe({ ...first, isError: true }), null, 'first failure is not yet a repeat');
+  const second = guard.observe({ ...nudged, isError: true });
+  assert.ok(second, 'the whitespace nudge still earns the warning');
+  assert.equal(second.count, 2);
+});
+
+test('a different replace, or a search with different text, is still a different call', () => {
+  const guard = createRepeatFailureGuard();
+  const first = { name: 'edit_file', args: { path: 'a.txt', search: 'const a = 1;', replace: 'const a = 2;' } };
+  const otherReplace = { name: 'edit_file', args: { path: 'a.txt', search: 'const a = 1;', replace: 'const a = 3;' } };
+  const otherText = { name: 'edit_file', args: { path: 'a.txt', search: 'const b = 1;', replace: 'const a = 2;' } };
+
+  assert.notEqual(callKey(first), callKey(otherReplace), 'the replace is the intent of the call');
+  assert.notEqual(callKey(first), callKey(otherText), 'different text is a genuine second attempt');
+
+  assert.equal(guard.observe({ ...first, isError: true }), null);
+  assert.equal(guard.observe({ ...otherReplace, isError: true }), null, 'a different replace starts its own streak');
+  assert.equal(guard.countOf(first), 1, 'and does not advance the first call\'s count');
+});
+
 test('the guard warns on the second consecutive identical failure, and every one after', () => {
   assert.equal(REPEAT_FAILURE_THRESHOLD, 2, 'the feedback names two');
   const guard = createRepeatFailureGuard();
@@ -98,6 +124,7 @@ test('the warning itself names the tool, the count and the read-before-edit fix'
   assert.match(warning, /edit_file/);
   assert.match(warning, /FAILED 2 TIMES/);
   assert.match(warning, /READ THE FILE'S OWN LINES FIRST/);
+  assert.match(warning, /RE-INDENTING OR RE-SPACING THE SEARCH IS NOT A NEW ATTEMPT/, 'the nudge loop is named as not a new attempt');
   // All caps is the point: the message it competes with was already skimmed once. The
   // tool names are kept verbatim — they are identifiers, not prose — so the check is that
   // no other word is lower case.

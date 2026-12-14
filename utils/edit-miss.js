@@ -103,7 +103,16 @@ export function diagnoseMiss(content, search) {
   const [best] = nearestCandidates(content, search, { limit: 1 });
   if (!best) return null;
   const needleFirst = (splitLines(search).find((line) => line.trim() !== '') ?? '');
-  if (best.text.trim() !== needleFirst.trim()) return null;
+  // Whitespace *inside* the line survives trim(), so it must be checked before the
+  // trimmed-equality guard below: it is the one difference the repair will not touch,
+  // and the fix is to copy this line's bytes, not to re-indent.
+  const collapse = (line) => String(line).replace(/\s+/g, ' ').trim();
+  if (best.text.trim() !== needleFirst.trim()) {
+    if (collapse(best.text) === collapse(needleFirst)) {
+      return `line ${best.line} holds the same text but the whitespace inside the line differs (the repair never rewrites it): copy line ${best.line}'s bytes for the search`;
+    }
+    return null;
+  }
 
   if (best.text !== needleFirst) {
     const expectedIndent = needleFirst.length - needleFirst.trimStart().length;

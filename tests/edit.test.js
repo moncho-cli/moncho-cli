@@ -44,11 +44,23 @@ test('model-facing edit criteria match no-change refusals', async () => {
   writeFile('no-change.txt', 'one');
   const same = body(await editFile({ path: 'no-change.txt', search: 'one', replace: 'one' }));
   assert.equal(same.code, 'NO_CHANGES');
+  assert.match(same.message, /already appears in the file at line 1/, 'the diagnosis names the change as already applied');
+  assert.deepEqual(same.occurrences, [{ line: 1 }]);
   const reversed = body(await editFile({ path: 'no-change.txt', edits: [
     { search: 'one', replace: 'two' }, { search: 'two', replace: 'one' },
   ] }));
   assert.equal(reversed.code, 'NO_CHANGES');
   assert.equal(readFile('no-change.txt'), 'one');
+});
+
+test('an identical pair whose text is absent is diagnosed as never applied', async () => {
+  writeFile('absent.txt', 'something else\n');
+  const refused = body(await editFile({ path: 'absent.txt', search: 'const x = 1;', replace: 'const x = 1;' }));
+  assert.equal(refused.code, 'NO_CHANGES');
+  assert.match(refused.message, /not in the file at all/);
+  assert.match(refused.guidance, /make "search" the text that precedes or follows/);
+  assert.equal(refused.occurrences, undefined);
+  assert.equal(readFile('absent.txt'), 'something else\n');
 });
 
 test('an edit replaces exactly the searched text and leaves the rest alone', async () => {

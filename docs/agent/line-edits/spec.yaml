@@ -38,17 +38,19 @@ tests:
     cases:
       - the search is literal, so regex metacharacters match themselves
       - a miss caused by indentation is diagnosed
+      - a miss caused by whitespace inside the line is named exactly
       - an unrelated search still reports the strongest candidate lines
       - a miss hands back the real bytes around the region, numbered
       - the excerpt is bounded, and anchored on the best candidate rather than the top
       - a file with nothing to quote yields no excerpt at all
       - an empty search is refused
-      - a search equal to its replacement is refused
+      - a search equal to its replacement is refused, and diagnosed
       - the edit engine is bounded and reports occurrences in order
       - a replacement is literal, so a dollar sign is never a backreference
   - path: tests/edit.test.js
     cases:
       - model-facing edit criteria match no-change refusals
+      - an identical pair whose text is absent is diagnosed as never applied
       - an edit replaces exactly the searched text and leaves the rest alone
       - a search that does not appear is refused with the nearest candidates and the source
       - a search matching several times is refused with every line
