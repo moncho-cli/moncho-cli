@@ -24,7 +24,10 @@ input. Never reach for it to express your own change.
   **and diagnosed**: the refusal says whether the text is already in the file (the change
   is already applied, with the line numbers) or absent from it entirely (the change never
   landed, and the way to add text is to search the text beside it). A blind "make them
-  differ" answer is what a retry loop is made of.
+  differ" answer is what a retry loop is made of. When the text **is** present, the refusal
+  also carries the file's own numbered lines around the occurrence (`source`,
+  `sourceFrom`, `sourceTo` — the same evidence a `SEARCH_NOT_FOUND` carries), so composing
+  the next call needs no re-read.
 - At most 50 edits per call (`TOO_MANY_EDITS`), because a larger batch is a rewrite and
   `write_file` says so in one place. The model-facing parameter descriptions state the
   non-empty, different-replacement and changed-final-result criteria before a call.
@@ -33,11 +36,18 @@ input. Never reach for it to express your own change.
 
 - **All-or-nothing.** With several edits, nothing is written unless every one matched.
   A batch that fails on its third edit leaves the file byte-identical, and the refusal
-  names which edit failed (`editIndex`, `editsInBatch`).
+  names which edit failed (`editIndex`, `editsInBatch`) **and says so**: the guidance is
+  "the whole batch was rejected and nothing was written — fix or drop this edit and resend
+  the batch", never "move on", which would read as carry-on advice for a rejected batch.
 - **Ordered.** Each edit matches against the result of the previous one, so a later edit
   sees the earlier replacement.
 - **Verified.** The write goes through the shared atomic path (temp file, read-back,
   rename), so success is only reported when the bytes on disk are the intended ones.
+  Verification proves the write landed, not that the file reads as intended — so a success
+  also echoes the **resulting region**: a bounded window of the file's own lines around the
+  first edit, under `result` (`from`/`to`/`lines`), plus `result.lineDelta`, the change in
+  the file's line count. A merge or a deletion shows up as a negative delta even when every
+  replacement reported success, in the call that caused it.
 - **Line endings are the file's.** A CRLF file whose search carries LF is matched as if it
   were LF, and the CRLF is restored, so a model that types `\n` can still edit a Windows
   file. A search that *does* carry `\r\n` is matched byte-for-byte.
@@ -53,7 +63,7 @@ input. Never reach for it to express your own change.
 | `SEARCH_NOT_FOUND` | The search text is not in the file. Carries `candidates`, `source` (the file's own numbered bytes around the region) and, when it can tell, a `hint`. |
 | `SEARCH_NOT_UNIQUE` | The search matched more than once and `all` was not set. Carries every `occurrences[].line`. |
 | `EMPTY_SEARCH` | `search` is missing or empty. |
-| `NO_CHANGES` | `search` equals `replace`, or the edits produced identical bytes. Diagnosed: the refusal says whether the text is already in the file (already applied, with lines) or absent (never applied). |
+| `NO_CHANGES` | `search` equals `replace`, or the edits produced identical bytes. Diagnosed: the refusal says whether the text is already in the file (already applied, with lines) or absent (never applied), and when the text is present it carries the file's own lines around the occurrence (`source`, `sourceFrom`, `sourceTo`), so composing the next call needs no re-read. |
 | `INVALID_ARGUMENTS` | Neither shape supplied, both supplied, or a missing `path`. |
 | `TOO_MANY_EDITS` | More than 50 edits in one call. |
 | `FILE_NOT_FOUND` | There is no file at `path`. |

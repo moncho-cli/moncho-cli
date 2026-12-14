@@ -11,6 +11,7 @@ import {
   sourceExcerpt,
 } from './edit-miss.js';
 import { repairSearch, whitespaceCandidates } from './edit-repair.js';
+import { excerptAtLine } from './edit-miss.js';
 
 /**
  * Exact, literal text replacement — the editing primitive behind `edit_file`
@@ -88,7 +89,7 @@ export function occurrences(haystack, needle) {
  * @returns {{content: string, replacements: number, lines: number[]}}
  * @throws {EditError} `EMPTY_SEARCH`, `NO_CHANGES`, `SEARCH_NOT_FOUND`, `SEARCH_NOT_UNIQUE`
  */
-export function applyOne(content, edit = {}) {
+export function applyOne(content, edit = {}, batchContext = null) {
   const source = String(content ?? '');
   const search = edit.search;
   const replace = edit.replace;
@@ -102,24 +103,46 @@ export function applyOne(content, edit = {}) {
   if (typeof replace !== 'string') {
     throw new EditError('INVALID_ARGUMENTS', 'Every edit needs a "replace" string (use "" to delete the text).');
   }
-    if (search === replace) {
-      // The identical pair is almost never a mistake about the edit: it is the model
-      // asserting text it believes is already there (or re-asserting a change it made).
-      // Saying which is the difference between one call and a guessing loop.
-      const already = occurrences(source, search);
-      throw new EditError(
-        'NO_CHANGES',
-        already.length > 0
-          ? `The "search" and "replace" strings are identical, and the text already appears in the file at line ${already[0].line}${already.length > 1 ? ` (${already.length} places)` : ''}: the change is already applied.`
-          : 'The "search" and "replace" strings are identical, and the text is not in the file at all: the change was never applied.',
-        {
-          guidance: already.length > 0
+  if (search === replace) {
+    // The identical pair is almost never a mistake about the edit: it is the model
+    // asserting text it believes is already there (or re-asserting a change it made).
+    // Saying which is the difference between one call and a guessing loop.
+    const already = occurrences(source, search);
+    // Inside a batch the refusal must not read as "carry on": the batch is all-or-nothing,
+    // so the edits after this one never ran and nothing was written.
+    const inBatch = batchContext !== null;
+    const batchNote = inBatch
+      ? ` This edit was edit ${batchContext.index + 1} of ${batchContext.total}, so the batch was rejected: 0 of ${batchContext.total} edits applied, and the file is unchanged.`
+      : '';
+    throw new EditError(
+      'NO_CHANGES',
+      already.length > 0
+        ? `The "search" and "replace" strings are identical, and the text already appears in the file at line ${already[0].line}${already.length > 1 ? ` (${already.length} places)` : ''}: the change is already applied.${batchNote}`
+        : `The "search" and "replace" strings are identical, and the text is not in the file at all: the change was never applied.${batchNote}`,
+      {
+        guidance: inBatch
+          ? 'The whole batch was rejected and nothing was written. Fix or drop this edit and resend the batch — the other edits still need to land.'
+          : already.length > 0
             ? 'Nothing to change: the text is already there. Move on, or edit a different part of the text if this was meant to alter it.'
             : 'If the text should be added, make "search" the text that precedes or follows it and "replace" the two together; do not resend this pair.',
-          ...(already.length > 0 ? { occurrences: already.map((entry) => ({ line: entry.line })) } : {}),
-        },
-      );
-    }
+        ...(already.length > 0
+          ? {
+              occurrences: already.map((entry) => ({ line: entry.line })),
+              // The bytes around the occurrence, so composing the next call needs no
+              // re-read: the same evidence a SEARCH_NOT_FOUND carries, under the same names.
+              ...(excerptAtLine(source, already[0].line)
+                ? ((excerpt) => ({
+                    source: excerpt.lines,
+                    sourceNote: excerpt.note,
+                    sourceFrom: excerpt.from,
+                    sourceTo: excerpt.to,
+                  }))(excerptAtLine(source, already[0].line))
+                : {}),
+            }
+          : {}),
+      },
+    );
+  }
 
   let found = occurrences(source, search);
   // A search that missed *only on formatting* is repaired once, deterministically, before
@@ -233,9 +256,11 @@ export function applyEditsToText(content, edits = []) {
   const report = [];
   list.forEach((edit, index) => {
     let result;
-    try {
-      result = applyOne(out, edit);
-    } catch (error) {
+      try {
+        // Batch context only when there really is a batch: a top-level search/replace pair
+        // is wrapped into a one-element list, and "the batch was rejected" is nonsense for it.
+        result = applyOne(out, edit, list.length > 1 ? { index, total: list.length } : null);
+      } catch (error) {
       if (error instanceof EditError && list.length > 1) {
         // Name which edit of the batch failed, so the caller knows where it got to.
         error.details = { ...error.details, editIndex: index + 1, editsInBatch: list.length };

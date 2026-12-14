@@ -63,6 +63,49 @@ test('an identical pair whose text is absent is diagnosed as never applied', asy
   assert.equal(readFile('absent.txt'), 'something else\n');
 });
 
+test('a rejected batch says 0 of N edits applied, and the file is unchanged', async () => {
+  writeFile('batch.txt', 'first\nsecond\n');
+  const refused = body(await editFile({ path: 'batch.txt', edits: [
+    { search: 'first', replace: 'first' }, { search: 'second', replace: 'third' },
+  ] }));
+  assert.equal(refused.code, 'NO_CHANGES');
+  assert.match(refused.message, /edit 1 of 2, so the batch was rejected: 0 of 2 edits applied/);
+  assert.match(refused.guidance, /the whole batch was rejected and nothing was written/i);
+  assert.equal(readFile('batch.txt'), 'first\nsecond\n');
+});
+
+test('a NO_CHANGES refusal whose text is present carries the bytes around the occurrence', async () => {
+  writeFile('anchored.txt', 'header\nconst a = 1;\nconst b = 2;\nfooter\n');
+  const refused = body(await editFile({ path: 'anchored.txt', search: 'const b = 2;', replace: 'const b = 2;' }));
+  assert.equal(refused.code, 'NO_CHANGES');
+  assert.match(refused.message, /already appears in the file at line 3/);
+  assert.match(refused.source, /const b = 2;/);
+  assert.equal(refused.sourceFrom, 1);
+  assert.equal(refused.sourceTo, 5);
+  assert.equal(readFile('anchored.txt'), 'header\nconst a = 1;\nconst b = 2;\nfooter\n');
+});
+
+test('a success echoes the resulting region and the line delta', async () => {
+  writeFile('echo.txt', 'one\ntwo\nthree\n');
+  const result = body(await editFile({ path: 'echo.txt', search: 'two', replace: 'two\nfour' }));
+  assert.equal(result.status, 'success');
+  assert.equal(result.result.lineDelta, 1);
+  assert.match(result.result.lines, /two/);
+  assert.match(result.result.lines, /four/);
+  assert.equal(result.result.from, 1);
+  assert.equal(result.result.to, 5);
+  assert.equal(readFile('echo.txt'), 'one\ntwo\nfour\nthree\n');
+});
+
+test('a merge shows up as a negative line delta on an otherwise successful edit', async () => {
+  writeFile('merge.txt', 'a\nb\nc\n');
+  const result = body(await editFile({ path: 'merge.txt', search: 'b\nc', replace: 'b c' }));
+  assert.equal(result.status, 'success');
+  assert.equal(result.result.lineDelta, -1);
+  assert.match(result.result.lines, /b c/);
+  assert.equal(readFile('merge.txt'), 'a\nb c\n');
+});
+
 test('an edit replaces exactly the searched text and leaves the rest alone', async () => {
   writeFile('simple.js', 'const a = 1;\nconst b = 2;\nconst c = 3;\n');
 

@@ -1,6 +1,7 @@
 import fs from 'fs';
 
 import { applyEditsToText, EditError, MAX_EDITS } from '../utils/edit_lib.js';
+import { excerptAtLine } from '../utils/edit-miss.js';
 import { applyPatch } from '../utils/patch_lib.js';
 import { writeFileVerified } from '../utils/file-io.js';
 import { forgetRead, staleWriteRefusal } from '../utils/read-tracker.js';
@@ -242,33 +243,45 @@ if (shape.kind === 'patch') {
         throw new EditError('NO_CHANGES', `The edits matched in ${path} but produced identical bytes.`);
       }
 
-      const written = writeFileVerified(path, applied.content);
-      // The bytes around the edit are captured for the screen, never returned: the
-      // result below is what the model is billed for on every later call, so a diff
-      // cannot ride on it (utils/write-journal.js).
-      recordWriteCapture({ path, before: original, after: applied.content, created: false });
+        const written = writeFileVerified(path, applied.content);
+        // The full before/after is captured for the screen (utils/write-journal.js), but a
+        // diff cannot ride on the result below: it is billed on every later call. What the
+        // result does carry is one bounded window of the resulting region — readback proves
+        // the write landed, not that the file reads as intended, and a merged-line edit is
+        // only visible in the call that caused it.
+        recordWriteCapture({ path, before: original, after: applied.content, created: false });
       // The bytes on disk are now the model's own: no stale view is left to guard.
       forgetRead(path);
 
       const replacements = applied.report.reduce((sum, entry) => sum + entry.replacements, 0);
       // The repairs the engine had to make, so a success that needed one says so instead of
       // reading as if the search had matched the bytes the model wrote.
-      const repairs = applied.report.filter((entry) => entry.repaired);
-      const repairedNote = repairs.length
-        ? ` Repaired ${repairs.length} search(es) that differed only in formatting: ${repairs.map((entry) => entry.repaired.note).join('; ')}.`
-        : '';
-      return JSON.stringify({
-        status: 'success',
-        path,
-        editsApplied: applied.report.length,
-        replacements,
-        bytes: written.bytes,
-        ...(applied.crlf ? { crlf: true } : {}),
-        ...(repairs.length ? { repaired: repairs.map((entry) => ({ editIndex: entry.editIndex, ...entry.repaired })) } : {}),
-        verification: { readbackMatches: true, bytes: written.bytes },
-        edits: applied.report,
-        message: `Successfully applied ${applied.report.length} edit(s) making ${replacements} replacement(s) in ${path}.${repairedNote}`,
-      });
+        const repairs = applied.report.filter((entry) => entry.repaired);
+        const repairedNote = repairs.length
+          ? ` Repaired ${repairs.length} search(es) that differed only in formatting: ${repairs.map((entry) => entry.repaired.note).join('; ')}.`
+          : '';
+        // The resulting region, anchored on the first edit's line — its line number is
+        // unchanged by the edit itself, since everything before it is. The line delta is
+        // the part a start line alone hides: a merge or a deletion shows up here as a
+        // negative count even when every replacement reported success.
+        const firstLine = applied.report[0]?.lines?.[0] ?? 1;
+        const lineDelta = splitLineCount(applied.content) - splitLineCount(original);
+        return JSON.stringify({
+          status: 'success',
+          path,
+          editsApplied: applied.report.length,
+          replacements,
+          bytes: written.bytes,
+          ...(applied.crlf ? { crlf: true } : {}),
+          ...(repairs.length ? { repaired: repairs.map((entry) => ({ editIndex: entry.editIndex, ...entry.repaired })) } : {}),
+          verification: { readbackMatches: true, bytes: written.bytes },
+          edits: applied.report,
+          result: {
+            ...(excerptAtLine(applied.content, firstLine) || {}),
+            lineDelta,
+          },
+          message: `Successfully applied ${applied.report.length} edit(s) making ${replacements} replacement(s) in ${path}.${repairedNote}`,
+        });
     } catch (error) {
       return errorResponse(error, path);
     }
@@ -291,6 +304,11 @@ function readApplied(path) {
   } catch {
     return null;
   }
+}
+
+/** The line count a split('\n') sees, the metric line numbers are counted in. */
+function splitLineCount(text) {
+  return String(text ?? '').split('\n').length;
 }
 
 export { definition, execute };

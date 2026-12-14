@@ -20,13 +20,20 @@ summary: >
   prompt carries the same precondition as a rule (config/prompt.md §3.4): an edit is
   composed only from bytes just read with read_file, because a hint_file sketch, a blob, a
   grep match, a remembered line number and the model's own earlier replacement are all
-  paraphrases, and the NO_CHANGES refusal on an identical search/replace is the sign that a
-  search was composed from one.
+    paraphrases, and the NO_CHANGES refusal on an identical search/replace is the sign that a
+    search was composed from one. NO_CHANGES is diagnosed rather than refused blind: it says
+    whether the text is already in the file (already applied, with the occurrence lines and
+    the file's own lines around it, so composing the next call needs no re-read) or absent
+    from it entirely (never applied). Inside a batch it says the batch was rejected and 0 of
+    N edits applied, never "move on". A success echoes the resulting region under `result`
+    (the file's own lines around the first edit, bounded) plus `result.lineDelta`, the change
+    in the file's line count — readback proves the write landed, not that the file reads as
+    intended, and a merged-line edit is only visible in the call that caused it.
 code:
   - path: utils/edit_lib.js
     symbols: [applyOne, applyEditsToText, occurrences, MAX_EDITS]
   - path: utils/edit-miss.js
-    symbols: [nearestCandidates, diagnoseMiss, sourceExcerpt, similarity, splitLines, lineOfIndex, MAX_CANDIDATES, CANDIDATE_FLOOR, MIN_CANDIDATES, SOURCE_WINDOW]
+    symbols: [nearestCandidates, diagnoseMiss, sourceExcerpt, excerptAtLine, similarity, splitLines, lineOfIndex, MAX_CANDIDATES, CANDIDATE_FLOOR, MIN_CANDIDATES, SOURCE_WINDOW]
   - path: utils/edit-error.js
     symbols: [EditError]
   - path: tools/edit_file.js
@@ -51,6 +58,10 @@ tests:
     cases:
       - model-facing edit criteria match no-change refusals
       - an identical pair whose text is absent is diagnosed as never applied
+      - a rejected batch says 0 of N edits applied, and the file is unchanged
+      - a NO_CHANGES refusal whose text is present carries the bytes around the occurrence
+      - a success echoes the resulting region and the line delta
+      - a merge shows up as a negative line delta on an otherwise successful edit
       - an edit replaces exactly the searched text and leaves the rest alone
       - a search that does not appear is refused with the nearest candidates and the source
       - a search matching several times is refused with every line

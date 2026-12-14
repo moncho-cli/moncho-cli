@@ -180,3 +180,36 @@ export function sourceExcerpt(content, search, { window = SOURCE_WINDOW } = {}) 
     note: `the file's own bytes at lines ${from}-${to}, as they are now`,
   };
 }
+
+/**
+ * The file's own text around a **known** line, with the same numbering as `sourceExcerpt`.
+ *
+ * `NO_CHANGES` is the one refusal that knows exactly where its text is — it found the
+ * occurrence — so its window is anchored on that line directly rather than on a candidate
+ * guess. Same bounds, same numbering, so the caller can use it the same way.
+ *
+ * @param {string} content the file as it is on disk
+ * @param {number} line the 1-based line to anchor on
+ * @param {{window?: number}} [options]
+ * @returns {{from: number, to: number, lines: string, note: string}|null} `null` for an
+ *   empty file
+ */
+export function excerptAtLine(content, line, { window = SOURCE_WINDOW } = {}) {
+  const lines = splitLines(content);
+  if (lines.length === 0 || (lines.length === 1 && lines[0] === '')) return null;
+
+  const size = Number.isInteger(window) && window > 0 ? window : SOURCE_WINDOW;
+  const anchor = Math.min(Math.max(1, line), lines.length);
+  const from = Math.max(1, Math.min(anchor - Math.ceil(size / 2) + 1, lines.length - size + 1));
+  const to = Math.min(lines.length, from + size - 1);
+  const numbered = lines
+    .slice(from - 1, to)
+    .map((l, i) => String(from + i).padStart(6) + '  ' + l)
+    .join('\n');
+  return {
+    from,
+    to,
+    lines: numbered,
+    note: `the file's own bytes at lines ${from}-${to}, as they are now`,
+  };
+}
